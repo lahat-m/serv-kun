@@ -16,11 +16,32 @@ case "$ARCH" in
     ;;
 esac
 
-LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-  | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
+# Resolve the release tag. SERV_KUN_VERSION pins one (e.g. v1.4.8).
+#
+# The tag comes from the redirect github.com/<repo>/releases/latest makes to
+# .../releases/tag/<tag>, not from api.github.com: the API allows 60
+# unauthenticated requests an hour per IP, and cloud/VPS addresses are shared,
+# so it routinely answers 403 and the install died on its very first request.
+# The API stays as a fallback only.
+LATEST="${SERV_KUN_VERSION:-}"
 
 if [[ -z "$LATEST" ]]; then
-  echo "Could not determine latest release" >&2
+  REDIRECT=$(curl -fsSLI -o /dev/null -w '%{url_effective}' \
+    "https://github.com/${REPO}/releases/latest" || true)
+  case "$REDIRECT" in
+    */releases/tag/*) LATEST="${REDIRECT##*/releases/tag/}" ;;
+  esac
+fi
+
+if [[ -z "$LATEST" ]]; then
+  LATEST=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+    | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/' || true)
+fi
+
+if [[ -z "$LATEST" ]]; then
+  echo "Could not determine the latest serv-kun release." >&2
+  echo "Check that this machine can reach https://github.com, or pin a version:" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/${REPO}/main/install.sh | sudo SERV_KUN_VERSION=v1.4.8 bash" >&2
   exit 1
 fi
 
