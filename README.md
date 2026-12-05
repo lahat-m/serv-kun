@@ -77,7 +77,7 @@ on your workstation:
 ```
 Host myserver
     HostName 203.0.113.10
-    User deploy
+    User lahat
     IdentityFile ~/.ssh/id_ed25519
     IdentitiesOnly yes
 ```
@@ -95,14 +95,14 @@ sample data — substitute your own, but keep to the same shape.
 | | Sample value |
 |---|---|
 | Server IP | `203.0.113.10` |
-| Domain | `example.com` |
-| Sudo user | `deploy` |
-| App name | `myapp` |
-| App image | `ghcr.io/your-org/myapp:latest` |
+| Domain | `kuniel.com` |
+| Sudo user | `lahat` |
+| App name | `kuniel` |
+| App image | `ghcr.io/lahat-m/kuniel:latest` |
 
 ### Step 1 — Point DNS at the server
 
-Create an `A` record for `example.com` → `203.0.113.10` before anything else.
+Create an `A` record for `kuniel.com` → `203.0.113.10` before anything else.
 Let's Encrypt validates over HTTP, so certificate issuance in step 9 fails if
 DNS hasn't propagated. Behind Cloudflare, set SSL/TLS mode to **Full (strict)**.
 
@@ -123,7 +123,7 @@ sudo serv-kun user
 
 | Prompt | Sample answer | What to use |
 |---|---|---|
-| Username for the new sudo user | `deploy` | Lowercase, no spaces. This is who you'll SSH as from now on. |
+| Username for the new sudo user | `lahat` | Lowercase, no spaces. This is who you'll SSH as from now on. |
 | How should this user authenticate over SSH? | **both** `SSH public key` **and** `Password` | See the warning below — pick both. |
 | Paste the SSH public key | contents of `~/.ssh/id_ed25519.pub` | The `.pub` file, one line, starting `ssh-ed25519 `. Never the private key. |
 | Set a password for this user | a strong password | Used for `sudo`, not for SSH login. Store it in your password manager. |
@@ -141,7 +141,7 @@ sudo serv-kun user
 Open a **new terminal** and confirm both halves work:
 
 ```bash
-ssh deploy@203.0.113.10
+ssh lahat@203.0.113.10
 sudo whoami          # must print: root
 ```
 
@@ -156,7 +156,7 @@ sudo serv-kun ssh harden
 
 | Prompt | Sample answer | What to use |
 |---|---|---|
-| Admin user that must keep access | `deploy` | Defaults to `$SUDO_USER`. Must be the user you just verified in step 4. |
+| Admin user that must keep access | `lahat` | Defaults to `$SUDO_USER`. Must be the user you just verified in step 4. |
 | Disable root login over SSH? | `Yes` | |
 | Disable password authentication (keys only)? | `Yes` | Say `No` only if you need password SSH from machines without your key. |
 | Apply this configuration? | `Yes` | Shown after a preview of the exact directives. |
@@ -179,7 +179,7 @@ sudo serv-kun firewall
 | Apply this firewall configuration? | `Yes` | Review the rule list first; the SSH port shown is read from the running sshd. |
 
 Don't open `5432` for Postgres. In this stack it isn't published to the host
-at all; if you need remote access, tunnel it: `ssh -L 5432:localhost:5432 deploy@203.0.113.10`.
+at all; if you need remote access, tunnel it: `ssh -L 5432:localhost:5432 lahat@203.0.113.10`.
 
 Once the server has been up for a day, check what's been knocking:
 
@@ -197,7 +197,7 @@ serv-kun springboot init
 
 | Prompt | Sample answer | What to use |
 |---|---|---|
-| App name | `myapp` | Lowercase, no spaces. Becomes the container prefix (`myapp-app`, `myapp-db`) and the certs mount path. |
+| App name | `kuniel` | Lowercase, no spaces. Becomes the container prefix (`kuniel-app`, `kuniel-db`) and the certs mount path. |
 | Port the app listens on inside its container | `8080` | Your `server.port`. Container-internal — it is never published to the host. |
 | Max upload size | `50M` | Match your `spring.servlet.multipart.max-request-size`, or uploads fail at nginx with a confusing 413. |
 | Mount `certs/` into the app container? | `Yes` | Yes if you sign JWTs with RS256. No for HS256 or no auth. |
@@ -207,8 +207,8 @@ Add a `Dockerfile` if you don't have one, then commit and push everything.
 ### Step 8 — Clone on the server
 
 ```bash
-sudo git clone https://github.com/your-org/myapp.git /opt/myapp
-cd /opt/myapp
+sudo git clone https://github.com/lahat-m/kuniel.git /opt/kuniel
+cd /opt/kuniel
 ```
 
 ### Step 9 — Bring up the stack
@@ -220,18 +220,18 @@ sudo serv-kun springboot setup
 | Prompt | Sample answer | What to use |
 |---|---|---|
 | Docker is not installed. Install it now? | `Yes` | |
-| Domain this app will be served on | `example.com` | Hostname only — no `https://`, no trailing slash, no port. |
-| Email for Let's Encrypt renewal notices | `you@example.com` | A real, monitored inbox. Expiry warnings go here. |
-| App image | `ghcr.io/your-org/myapp:latest` | Full registry path including tag. Must match the image your CI pushes. |
-| Postgres database name | `myapp` | Default is `app`; naming it after the project is clearer. |
-| Postgres role name | `myapp` | |
+| Domain this app will be served on | `kuniel.com` | Hostname only — no `https://`, no trailing slash, no port. |
+| Email for Let's Encrypt renewal notices | `you@kuniel.com` | A real, monitored inbox. Expiry warnings go here. |
+| App image | `ghcr.io/lahat-m/kuniel:latest` | Full registry path including tag. Must match the image your CI pushes. |
+| Postgres database name | `kuniel` | Default is `app`; naming it after the project is clearer. |
+| Postgres role name | `kuniel` | |
 | Postgres password | *(generated)* | Generate it — don't invent one: `openssl rand -base64 24`. Stored in `.env.prod` (mode `0600`). |
 | Days to keep nightly backups | `7` | Raise it if your data changes slowly and disk allows. |
-| Allowed CORS origin(s) | `https://example.com` | Defaults to `https://<domain>`. Add your frontend's origin if it's hosted separately. |
+| Allowed CORS origin(s) | `https://kuniel.com` | Defaults to `https://<domain>`. Add your frontend's origin if it's hosted separately. |
 | Does this app use RS256 JWT keys? | `Yes` | Match what you answered in step 7. |
-| → Path `certs/` is mounted at | `/etc/myapp/certs` | Defaulted by reading the `./certs` bind mount out of your compose file, so it should already be right — accept it unless you changed the mount by hand. |
+| → Path `certs/` is mounted at | `/etc/kuniel/certs` | Defaulted by reading the `./certs` bind mount out of your compose file, so it should already be right — accept it unless you changed the mount by hand. |
 | Seed an initial admin account? | `Yes` | Only on a genuinely fresh database. |
-| → Seeded admin email / password / full name | `admin@example.com` / *(generated)* / `Admin` | Change the password after first login. |
+| → Seeded admin email / password / full name | `admin@kuniel.com` / *(generated)* / `Admin` | Change the password after first login. |
 | Does this app send email via Resend? | `No` | `Yes` needs an API key and a verified sender domain. |
 | Does this app use S3-compatible object storage? | `No` | `Yes` needs endpoint, access key, secret key, bucket, region. |
 | *(project-specific variables)* | *(varies)* | Asked only when this project needs them — see below. |
@@ -291,9 +291,9 @@ In your GitHub repo, add these four secrets (Settings → Secrets and variables
 | Secret | Sample value |
 |---|---|
 | `HETZNER_HOST` | `203.0.113.10` |
-| `HETZNER_SSH_USER` | `deploy` |
+| `HETZNER_SSH_USER` | `lahat` |
 | `HETZNER_SSH_KEY` | contents of `~/.ssh/id_ed25519` (the **private** key) |
-| `HETZNER_APP_DIR` | `/opt/myapp` |
+| `HETZNER_APP_DIR` | `/opt/kuniel` |
 
 A secret you never set is substituted as an empty string rather than failing,
 so the workflow checks all four before it connects and names any that are
