@@ -38,20 +38,22 @@ the machine you're connecting **from**, before and after the wizards run.
 ### 1. Generate an SSH key
 
 ```bash
-ssh-keygen -t ed25519 -C "your-comment"
+ssh-keygen -t ed25519 -f ~/.ssh/mastf -C "lahat"
 ```
 
 Ed25519 keys are a fixed size, so there's no `-b` to pass — `ssh-keygen`
 silently ignores it for this key type (it only applies to `-t rsa`, where
-you'd want `-b 4096`). This writes `~/.ssh/id_ed25519` and the public half
-`~/.ssh/id_ed25519.pub`.
+you'd want `-b 4096`). This writes `~/.ssh/mastf` and the public half
+`~/.ssh/mastf.pub`. Because `-f` gives the key its own name, ssh won't offer it
+unless told to: pass `-i ~/.ssh/mastf`, or name it in `~/.ssh/config` as in
+step 4.
 
 ### 2. Get the public key onto the server
 
 If you can still log in with a password:
 
 ```bash
-ssh-copy-id -i ~/.ssh/id_ed25519.pub user@server
+ssh-copy-id -i ~/.ssh/mastf.pub lahat@203.0.113.10
 ```
 
 Otherwise print it and paste it when `sudo serv-kun user` asks for it —
@@ -60,13 +62,13 @@ that wizard installs it with the right ownership and permissions
 often gets silently wrong by hand:
 
 ```bash
-cat ~/.ssh/id_ed25519.pub
+cat ~/.ssh/mastf.pub
 ```
 
 ### 3. Log in
 
 ```bash
-ssh user@server
+ssh lahat@203.0.113.10
 ```
 
 ### 4. Set up an SSH alias
@@ -75,14 +77,14 @@ Saves retyping the host, user, key and port every time. Add to `~/.ssh/config`
 on your workstation:
 
 ```
-Host myserver
+Host kuniel
     HostName 203.0.113.10
     User lahat
-    IdentityFile ~/.ssh/id_ed25519
+    IdentityFile ~/.ssh/mastf
     IdentitiesOnly yes
 ```
 
-Then `ssh myserver` is enough. `scp`, `rsync`, and `git` understand the same
+Then `ssh kuniel` is enough. `scp`, `rsync`, and `git` understand the same
 alias. `IdentitiesOnly yes` makes ssh offer only that key rather than every
 key in your agent, which matters once the server stops accepting passwords
 and starts counting failed attempts against `MaxAuthTries`.
@@ -125,7 +127,7 @@ sudo serv-kun user
 |---|---|---|
 | Username for the new sudo user | `lahat` | Lowercase, no spaces. This is who you'll SSH as from now on. |
 | How should this user authenticate over SSH? | **both** `SSH public key` **and** `Password` | See the warning below — pick both. |
-| Paste the SSH public key | contents of `~/.ssh/id_ed25519.pub` | The `.pub` file, one line, starting `ssh-ed25519 `. Never the private key. |
+| Paste the SSH public key | contents of `~/.ssh/mastf.pub` | The `.pub` file, one line, starting `ssh-ed25519 `. Never the private key. |
 | Set a password for this user | a strong password | Used for `sudo`, not for SSH login. Store it in your password manager. |
 
 > **Select both auth methods.** A key-only account is created with a *locked*
@@ -221,7 +223,7 @@ sudo serv-kun springboot setup
 |---|---|---|
 | Docker is not installed. Install it now? | `Yes` | |
 | Domain this app will be served on | `kuniel.com` | Hostname only — no `https://`, no trailing slash, no port. |
-| Email for Let's Encrypt renewal notices | `you@kuniel.com` | A real, monitored inbox. Expiry warnings go here. |
+| Email for Let's Encrypt renewal notices | `lahat@kuniel.com` | A real, monitored inbox. Expiry warnings go here. |
 | App image | `ghcr.io/lahat-m/kuniel:latest` | Full registry path including tag. Must match the image your CI pushes. |
 | Postgres database name | `kuniel` | Default is `app`; naming it after the project is clearer. |
 | Postgres role name | `kuniel` | |
@@ -292,7 +294,7 @@ In your GitHub repo, add these four secrets (Settings → Secrets and variables
 |---|---|
 | `HETZNER_HOST` | `203.0.113.10` |
 | `HETZNER_SSH_USER` | `lahat` |
-| `HETZNER_SSH_KEY` | contents of `~/.ssh/id_ed25519` (the **private** key) |
+| `HETZNER_SSH_KEY` | contents of `~/.ssh/mastf` (the **private** key) |
 | `HETZNER_APP_DIR` | `/opt/kuniel` |
 
 A secret you never set is substituted as an empty string rather than failing,
@@ -355,7 +357,7 @@ sudo serv-kun nginx setup
 
 Prompts for:
 - Upstream URL (e.g. `http://localhost:3000`)
-- Domain(s) (e.g. `example.com www.example.com`)
+- Domain(s) (e.g. `kuniel.com www.kuniel.com`)
 - Max upload size (default: `100M`)
 
 Shows the generated config for review before writing anything. Creates a timestamped backup of any existing config before overwriting.
