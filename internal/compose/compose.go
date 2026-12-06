@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Project identifies a docker-compose project on disk.
@@ -194,4 +195,14 @@ func Tag(imageID, imageRef string) error {
 		return fmt.Errorf("docker tag %s %s: %w\n%s", imageID, imageRef, err, out)
 	}
 	return nil
+}
+
+// ImageCreated returns when a local image was built — not when it was pulled.
+// A tag that pulls fresh and is still old has stopped being rebuilt.
+func ImageCreated(imageRef string) (time.Time, error) {
+	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Created}}", imageRef).CombinedOutput()
+	if err != nil {
+		return time.Time{}, fmt.Errorf("docker image inspect %s: %w\n%s", imageRef, err, out)
+	}
+	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(out)))
 }

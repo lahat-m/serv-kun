@@ -24,6 +24,7 @@ Commands:
   ssh harden        Disable root login and password auth, with a lockout safety check
   ssh audit         Report SSH login attempts from the logs — who tried, who got in
   firewall          Default-deny inbound firewall allowing SSH, HTTP and HTTPS
+  updates           Automatic nightly security updates for the host, Docker Engine included
   postgres setup    Install PostgreSQL and create a deployment role and database
   postgres backup   Back up a PostgreSQL database to a file
   postgres restore  Restore a PostgreSQL database from a backup file
@@ -31,6 +32,7 @@ Commands:
   springboot init   Scaffold docker-compose.prod.yml, nginx config, backup script, and CI/CD
   springboot setup  Bootstrap docker, .env.prod, JWT keys, TLS, and bring the stack up
   springboot deploy Pull the latest app image and redeploy, with automatic rollback
+  springboot update Pull patched nginx/postgres/certbot images; --schedule runs it nightly
   springboot tls    Issue or reissue the TLS certificate, without re-running setup
   springboot clean  Delete the stack's containers, images, and build cache, keeping volumes
   springboot status Show container status and check the app's health endpoint
@@ -95,8 +97,8 @@ func init() {
 	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
 	repoCmd.AddCommand(repoCloneCmd)
-	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
-	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, postgresCmd, nodeCmd, springbootCmd)
+	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
+	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, updatesCmd, postgresCmd, nodeCmd, springbootCmd)
 }
 
 // requireRoot exits with an actionable error if the current process isn't root.

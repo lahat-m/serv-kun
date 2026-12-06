@@ -419,6 +419,17 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("compose up: %w", err)
 	}
 
+	// The stack is running from here on, healthy or not, and its images start
+	// ageing either way. A failure to schedule is worth saying, not worth
+	// failing a setup that otherwise worked.
+	fmt.Println()
+	if p, err := absProject(proj); err == nil {
+		if err := scheduleStackUpdates(p); err != nil {
+			fmt.Printf("! Couldn't schedule nightly image updates: %v\n", err)
+			fmt.Println("  Retry with: sudo serv-kun springboot update --schedule")
+		}
+	}
+
 	healthURL := "https://" + basics.AppDomain + "/actuator/health"
 	fmt.Printf("\nWaiting for %s to become healthy...\n", healthURL)
 	if err := healthcheck.WaitHealthy(healthURL, setupHealthTimeout, setupHealthInterval); err != nil {

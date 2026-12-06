@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -170,4 +171,27 @@ func fileContent(t *testing.T, files []File, path string) string {
 	}
 	t.Fatalf("no file with path %q", path)
 	return ""
+}
+
+// Every infrastructure image must use a tag that keeps receiving fixes. A
+// pinned nginx minor (1.27-alpine) froze in April 2025 and shipped unpatched
+// in every generated stack after that; the nightly update can only pull what
+// the tag points at.
+func TestComposeInfraImagesUseMaintainedTags(t *testing.T) {
+	files, err := Generate(testParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := fileContent(t, files, "docker-compose.prod.yml")
+
+	pinnedNginx := regexp.MustCompile(`image:\s*nginx:\d+\.\d+`)
+	if m := pinnedNginx.FindString(compose); m != "" {
+		t.Errorf("compose pins an nginx minor (%s); use nginx:stable-alpine", m)
+	}
+	// postgres keeps its major pinned — a major bump is a data migration —
+	// but must not pin a minor, or patch releases never arrive.
+	pinnedPostgres := regexp.MustCompile(`image:\s*postgres:\d+\.\d+`)
+	if m := pinnedPostgres.FindString(compose); m != "" {
+		t.Errorf("compose pins a postgres minor (%s); pin the major only, e.g. postgres:18-alpine", m)
+	}
 }

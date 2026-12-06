@@ -106,7 +106,10 @@ services:
       - internal
 
   nginx:
-    image: nginx:1.27-alpine
+    # stable, not a pinned minor: a pinned branch stops getting fixes once it
+    # closes (nginx:1.27-alpine was last rebuilt in April 2025). The nightly
+    # springboot update pulls whatever stable is now.
+    image: nginx:stable-alpine
     container_name: {{.AppName}}-nginx
     restart: unless-stopped
     ports:

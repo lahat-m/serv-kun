@@ -1,0 +1,283 @@
+package cmd
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/lahat-m/serv-kun/internal/autoupdate"
+	"github.com/lahat-m/serv-kun/internal/compose"
+	"github.com/lahat-m/serv-kun/internal/system"
+	"github.com/spf13/cobra"
+)
+
+var springbootUpdateCmd = &cobra.Command{
+	Use:   "update",
+	Short: "Pull patched images for nginx, postgres and certbot, and recreate what changed",
+	Long: `Pull the latest images for every service except the app — nginx, postgres,
+certbot and anything else the compose file runs — and recreate the containers
+whose image changed. A night with no new patches changes nothing.
+
+A floating tag such as postgres:18-alpine or nginx:stable-alpine receives
+security fixes, but a server only gets them by pulling it again; deploy pulls
+the app alone, so without this the rest of the stack stays on whatever setup
+first downloaded.
+
+The app is left out on purpose: it is updated by ` + "`springboot deploy`" + `,
+which health-checks the new image and rolls back if it fails.
+
+Postgres stays on the major version its tag names (18 in postgres:18-alpine),
+so only patch releases arrive, which need no migration.
+
+An image that is still old right after a fresh pull comes from a tag that
+has stopped being updated, and is reported with a tag that hasn't.
+
+With --schedule, installs a systemd timer that runs this every night at
+` + autoupdate.StackUpdateTime + ` (server time) instead of running it now.`,
+	Args: cobra.NoArgs,
+	RunE: runSpringbootUpdate,
+}
+
+func init() {
+	springbootUpdateCmd.Flags().Bool("schedule", false, "install the nightly timer for this stack instead of updating now")
+}
+
+func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
+	requireRoot(cmd)
+	proj, err := absProject(projectFromFlags(cmd))
+	if err != nil {
+		return err
+	}
+
+	if schedule, _ := cmd.Flags().GetBool("schedule"); schedule {
+		printBanner("springboot update --schedule")
+		return scheduleStackUpdates(proj)
+	}
+
+	printBanner("springboot update")
+	warnProjectNameCollision(proj)
+
+	cfg, err := composeConfig(proj)
+	if err != nil {
+		return err
+	}
+	services := cfg.pullable("app")
+	if len(services) == 0 {
+		return fmt.Errorf("%s has no services besides app to update", proj.File)
+	}
+
+	before := containerImages(proj, services)
+
+	fmt.Printf("Pulling: %s\n", strings.Join(services, ", "))
+	if out, err := proj.Output(append([]string{"pull", "--ignore-buildable"}, services...)...); err != nil {
+		fmt.Println(out)
+		return fmt.Errorf("pull failed — nothing was recreated: %w", err)
+	}
+
+	// Only the listed services, and none of their dependencies: nginx
+	// depends on app, and app is deploy's to change.
+	if out, err := proj.Output(append([]string{"up", "-d", "--no-deps"}, services...)...); err != nil {
+		fmt.Println(out)
+		return fmt.Errorf("compose up: %w", err)
+	}
+
+	after := containerImages(proj, services)
+	var recreated []string
+	for _, svc := range services {
+		if after[svc] != "" && after[svc] != before[svc] {
+			recreated = append(recreated, svc)
+		}
+	}
+	if len(recreated) == 0 {
+		fmt.Println("✓ Everything was already on the latest image — nothing recreated")
+	} else {
+		fmt.Printf("✓ Recreated on a newer image: %s\n", strings.Join(recreated, ", "))
+	}
+
+	warnStaleImages(cfg, services)
+	return nil
+}
+
+// absProject makes the project directory absolute: --dir defaults to ".",
+// which means nothing to a systemd unit.
+func absProject(proj compose.Project) (compose.Project, error) {
+	dir, err := filepath.Abs(proj.Dir)
+	if err != nil {
+		return proj, err
+	}
+	proj.Dir = dir
+	return proj, nil
+}
+
+// stackConfig is the part of `docker compose config` this needs.
+type stackConfig struct {
+	Name     string `json:"name"`
+	Services map[string]struct {
+		Image string          `json:"image"`
+		Build json.RawMessage `json:"build"`
+	} `json:"services"`
+}
+
+// pullable lists the services that run a registry image, sorted, leaving out
+// skip and anything that is only built locally.
+func (c stackConfig) pullable(skip string) []string {
+	var out []string
+	for name, svc := range c.Services {
+		if name == skip || svc.Image == "" || len(svc.Build) > 0 {
+			continue
+		}
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// composeConfig reads the fully resolved compose config, env file applied.
+func composeConfig(proj compose.Project) (stackConfig, error) {
+	var cfg stackConfig
+	out, err := proj.Output("config", "--format", "json")
+	if err != nil {
+		return cfg, fmt.Errorf("docker compose config: %w\n%s", err, out)
+	}
+	// compose can print warnings ahead of the JSON.
+	if i := strings.Index(out, "{"); i > 0 {
+		out = out[i:]
+	}
+	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
+		return cfg, fmt.Errorf("reading docker compose config: %w", err)
+	}
+	return cfg, nil
+}
+
+// containerImages maps each service to the image ID its container runs, ""
+// for one with no container.
+func containerImages(proj compose.Project, services []string) map[string]string {
+	ids := map[string]string{}
+	for _, svc := range services {
+		if cid, err := proj.ContainerID(svc); err == nil {
+			if id, err := compose.ImageID(cid); err == nil {
+				ids[svc] = id
+			}
+		}
+	}
+	return ids
+}
+
+// warnStaleImages names any image that is old even though it was just pulled
+// — the signature of a tag nobody rebuilds any more, such as nginx:1.27-alpine
+// once the 1.27 branch closed. Pulling it nightly changes nothing; only a
+// different tag does.
+func warnStaleImages(cfg stackConfig, services []string) {
+	seen := map[string]bool{}
+	now := time.Now()
+	for _, svc := range services {
+		image := cfg.Services[svc].Image
+		if seen[image] {
+			continue
+		}
+		seen[image] = true
+
+		created, err := compose.ImageCreated(image)
+		if err != nil || !autoupdate.Stale(created, now) {
+			continue
+		}
+		fmt.Printf("\n⚠ %s (%s) was built %s and is still the newest build of its tag.\n",
+			image, svc, created.Format("2006-01-02"))
+		fmt.Println("  That tag isn't receiving security fixes any more, so pulling it again won't help.")
+		if repl := autoupdate.Replacement(image); repl != "" {
+			fmt.Printf("  Change it to %s in the compose file (in your app's repo, then pull it here).\n", repl)
+		} else if strings.HasPrefix(image, "postgres") {
+			fmt.Println("  For postgres a newer major version means a dump and restore, not just a new tag.")
+		} else {
+			fmt.Println("  Switch the compose file to a tag that is still maintained.")
+		}
+	}
+}
+
+// stackUnitName is the systemd unit for proj's nightly refresh.
+func stackUnitName(proj compose.Project) (string, error) {
+	cfg, err := composeConfig(proj)
+	if err != nil {
+		return "", err
+	}
+	return autoupdate.StackUnitName(cfg.Name), nil
+}
+
+// scheduleStackUpdates installs (or rewrites) the nightly timer for proj.
+func scheduleStackUpdates(proj compose.Project) error {
+	if _, err := exec.LookPath("systemctl"); err != nil {
+		return errors.New("systemctl not found — scheduling needs systemd")
+	}
+	cfg, err := composeConfig(proj)
+	if err != nil {
+		return err
+	}
+	servKun, err := servKunPath()
+	if err != nil {
+		return err
+	}
+
+	unit := autoupdate.StackUnitName(cfg.Name)
+	execStart := autoupdate.SystemdQuote([]string{
+		servKun, "springboot", "update",
+		"--dir", proj.Dir,
+		"--compose-file", proj.File,
+		"--env-file", proj.EnvFile,
+	})
+	service, timer := autoupdate.StackUnits(cfg.Name, execStart)
+
+	for path, content := range map[string]string{
+		"/etc/systemd/system/" + unit + ".service": service,
+		"/etc/systemd/system/" + unit + ".timer":   timer,
+	} {
+		if err := system.AtomicWriteFile(path, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", path, err)
+		}
+	}
+	if err := system.RunCmd("systemctl", "daemon-reload"); err != nil {
+		return fmt.Errorf("systemctl daemon-reload: %w", err)
+	}
+	if err := system.RunCmd("systemctl", "enable", "--now", unit+".timer"); err != nil {
+		return fmt.Errorf("enable %s.timer: %w", unit, err)
+	}
+
+	fmt.Printf("✓ Nightly image updates scheduled for the %s stack: %s.timer\n", cfg.Name, unit)
+	fmt.Printf("  Runs at %s plus up to %s, server time (%s).\n",
+		autoupdate.StackUpdateTime, autoupdate.StackUpdateSpread, serverTimezone())
+	fmt.Printf("  What it did:  journalctl -u %s.service\n", unit)
+	fmt.Println("  Run it now:   sudo serv-kun springboot update")
+	return nil
+}
+
+// warnUnscheduledUpdates points a deploy at the timer when this stack has
+// none — deployments set up before it existed never got one.
+func warnUnscheduledUpdates(proj compose.Project) {
+	proj, err := absProject(proj)
+	if err != nil {
+		return
+	}
+	unit, err := stackUnitName(proj)
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat("/etc/systemd/system/" + unit + ".timer"); err == nil {
+		return
+	}
+	fmt.Println("⚠ nginx, postgres and certbot aren't updated automatically on this stack,")
+	fmt.Println("  so they keep the images first pulled at setup. Schedule nightly updates with:")
+	fmt.Printf("    cd %s && sudo serv-kun springboot update --schedule\n\n", proj.Dir)
+}
+
+func serverTimezone() string {
+	out, err := exec.Command("timedatectl", "show", "-p", "Timezone", "--value").Output()
+	if tz := strings.TrimSpace(string(out)); err == nil && tz != "" {
+		return tz
+	}
+	return time.Now().Format("MST")
+}

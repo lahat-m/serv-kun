@@ -9,6 +9,7 @@ config file editing required.
 - **repo** — clone a private GitHub repo through a read-only deploy key of its own
 - **ssh** — disable root login and password auth with a lockout safety check, and audit login attempts from the logs
 - **firewall** — default-deny inbound via ufw/firewalld, allowing SSH, HTTP and HTTPS, with optional SSH rate limiting and source allow-listing
+- **updates** — nightly automatic security updates for the host, Docker Engine included, with a reboot only when one is needed
 - **postgres** — install PostgreSQL, create a deployment role/database, and back up/restore
 - **node** — install Node.js via nvm for a user and pick a default version
 - **springboot** — set up and deploy a Dockerized Spring Boot app shaped like [Kuniel](https://github.com/lahat-m/kuniel)'s `docker-compose.prod.yml`
@@ -106,7 +107,7 @@ sample data — substitute your own, but keep to the same shape.
 ### Step 1 — Point DNS at the server
 
 Create an `A` record for `kuniel.com` → `203.0.113.10` before anything else.
-Let's Encrypt validates over HTTP, so certificate issuance in step 9 fails if
+Let's Encrypt validates over HTTP, so certificate issuance in step 10 fails if
 DNS hasn't propagated. Behind Cloudflare, set SSL/TLS mode to **Full (strict)**.
 
 ### Step 2 — Generate a key and install serv-kun
@@ -190,7 +191,24 @@ Once the server has been up for a day, check what's been knocking:
 sudo serv-kun ssh audit
 ```
 
-### Step 7 — Scaffold the project (on your workstation)
+### Step 7 — Keep the server patched
+
+```bash
+sudo serv-kun updates
+```
+
+| Prompt | Sample answer | What to use |
+|---|---|---|
+| Turn on automatic updates with these settings? | `Yes` | Shown after the nightly schedule, in the server's time zone. |
+
+From then on the host patches itself every night: security updates for the
+kernel, OpenSSH and the rest of the distro, plus Docker Engine, which the
+distro's defaults leave out because it comes from Docker's own repository.
+If an update needs a reboot, the server reboots at 04:30 and the containers
+come back on their own. The stack's own images (nginx, postgres, certbot)
+are kept current separately, by a nightly timer step 10 sets up.
+
+### Step 8 — Scaffold the project (on your workstation)
 
 Run this in your app's git repo — it doesn't need root and only writes files:
 
@@ -207,7 +225,7 @@ serv-kun springboot init
 
 Add a `Dockerfile` if you don't have one, then commit and push everything.
 
-### Step 8 — Clone on the server
+### Step 9 — Clone on the server
 
 ```bash
 sudo serv-kun repo clone lahat-m/kuniel
@@ -216,8 +234,8 @@ cd /opt/kuniel
 
 | Prompt | Sample answer | What to use |
 |---|---|---|
-| Which user should own the checkout and run `git pull`? | `lahat` | The account CI logs in as (`HETZNER_SSH_USER` in step 10). The deploy workflow runs `git pull` as that user, not as root. |
-| Clone into | `/opt/kuniel` | Defaults to `/opt/<repo>`. This is `HETZNER_APP_DIR` in step 10. |
+| Which user should own the checkout and run `git pull`? | `lahat` | The account CI logs in as (`HETZNER_SSH_USER` in step 11). The deploy workflow runs `git pull` as that user, not as root. |
+| Clone into | `/opt/kuniel` | Defaults to `/opt/<repo>`. This is `HETZNER_APP_DIR` in step 11. |
 
 The server has no key GitHub knows, so a plain `git clone` of a private repo
 fails with `Permission denied (publickey)`. `repo clone` creates a deploy key
@@ -225,7 +243,7 @@ for this one repository, prints it with the link to add it on, waits while you
 paste it in (leave **Allow write access** unticked), checks GitHub accepts it,
 and clones.
 
-### Step 9 — Bring up the stack
+### Step 10 — Bring up the stack
 
 ```bash
 sudo serv-kun springboot setup
@@ -242,7 +260,7 @@ sudo serv-kun springboot setup
 | Postgres password | *(generated)* | Generate it — don't invent one: `openssl rand -base64 24`. Stored in `.env.prod` (mode `0600`). |
 | Days to keep nightly backups | `7` | Raise it if your data changes slowly and disk allows. |
 | Allowed CORS origin(s) | `https://kuniel.com` | Defaults to `https://<domain>`. Add your frontend's origin if it's hosted separately. |
-| Does this app use RS256 JWT keys? | `Yes` | Match what you answered in step 7. |
+| Does this app use RS256 JWT keys? | `Yes` | Match what you answered in step 8. |
 | → Path `certs/` is mounted at | `/etc/kuniel/certs` | Defaulted by reading the `./certs` bind mount out of your compose file, so it should already be right — accept it unless you changed the mount by hand. |
 | Seed an initial admin account? | `Yes` | Only on a genuinely fresh database. |
 | → Seeded admin email / password / full name | `admin@kuniel.com` / *(generated)* / `Admin` | Change the password after first login. |
@@ -290,6 +308,12 @@ sudo serv-kun springboot setup
 > against, as in a distroless base — setup says so and prints the
 > `sudo chown -R <uid>:<gid> certs/` to run by hand.
 
+Once the stack is up, setup also schedules a nightly timer that pulls patched
+images for nginx, postgres and certbot and recreates whichever changed — see
+[`springboot update`](#springboot--set-up-and-deploy-a-dockerized-spring-boot-app).
+A stack set up before this existed has no timer; `deploy` says so, and
+`sudo serv-kun springboot update --schedule` adds one.
+
 A **proxied Cloudflare record** (orange cloud) is recognised and reported as
 `→ Cloudflare edge (proxied)` rather than a failure — the HTTP-01 challenge
 still reaches the origin, so issuance works normally. If instead DNS genuinely
@@ -297,7 +321,7 @@ doesn't resolve here, you'll be asked whether to proceed anyway: answer `No`,
 fix the record, and re-run. Certificate issuance can't succeed until it
 resolves, and repeated failures burn Let's Encrypt rate limits.
 
-### Step 10 — Wire up continuous deployment
+### Step 11 — Wire up continuous deployment
 
 In your GitHub repo, add these four secrets (Settings → Secrets and variables
 → Actions) for the scaffolded `.github/workflows/deploy.yml`:
@@ -338,12 +362,13 @@ the `docker` group.
 > The rule is per-user. If `HETZNER_SSH_USER` holds a different account than
 > the one you answered here, it won't match and the deploy still fails.
 
-### Step 11 — Day to day
+### Step 12 — Day to day
 
 ```bash
 sudo serv-kun springboot status   # container status + health endpoint
 sudo serv-kun springboot logs     # tail the app logs
 sudo serv-kun springboot deploy   # manual redeploy, with automatic rollback
+sudo serv-kun springboot update   # pull patched nginx/postgres/certbot now (also runs nightly)
 sudo serv-kun springboot tls      # reissue the certificate, without re-running setup
 ```
 
@@ -736,6 +761,55 @@ directly on the host, prefer an SSH tunnel over exposing `5432`.
 > to localhost — `ports: ["127.0.0.1:5432:5432"]` — rather than relying on the
 > firewall to hide it.
 
+### updates — keep the host patched
+
+```bash
+sudo serv-kun updates
+```
+
+Turns on nightly automatic updates for the host: unattended-upgrades on
+Debian/Ubuntu, dnf-automatic on the RHEL family. Shows the schedule and asks
+once before changing anything.
+
+| Time (server time) | What happens |
+|---|---|
+| 03:30–03:50 | the springboot stack's images are refreshed (`springboot update`, if scheduled) |
+| 04:00–04:15 | host packages are upgraded |
+| 04:30 | reboot — only on a night an upgrade needs one |
+
+The order is deliberate. A Docker Engine upgrade restarts every container and
+a reboot restarts everything, so both happen at a quiet hour and after the
+image refresh rather than during it. Left at the distro's default, upgrades
+run at 06:00 plus up to an hour: the start of the working day.
+
+What it changes and why:
+
+- **Docker Engine is included.** It comes from Docker's own repository
+  (`download.docker.com`), and the distros' default update policy only trusts
+  their own security archive, so without this Docker is never updated. On
+  Debian/Ubuntu serv-kun adds `origin=Docker,label=Docker CE` to the allowed
+  origins; on the RHEL family it applies all updates rather than only those
+  tagged as security, because Docker's repository publishes no advisory
+  metadata and would never count as security.
+- **Nothing the distro ships is edited.** On Debian/Ubuntu everything lives
+  in `/etc/apt/apt.conf.d/52serv-kun-auto-upgrades`, which sorts after the
+  distro's own files so its settings take precedence, plus a drop-in moving
+  `apt-daily-upgrade.timer` into the night. Deleting the two files undoes it.
+  On the RHEL family `/etc/dnf/automatic.conf` is edited in place, with a
+  backup next to it.
+- **It checks the result.** After writing, it asks `apt-config dump` whether
+  daily upgrades, the Docker origin and automatic reboots are actually in
+  effect — a file apt skipped, or a later one overriding it, would otherwise
+  look configured and change nothing.
+- **Old kernels are removed**, so `/boot` doesn't fill up and start failing
+  upgrades.
+
+If a reboot is already pending when it runs, it says so.
+
+The log of what was upgraded is in
+`/var/log/unattended-upgrades/unattended-upgrades.log` (Debian/Ubuntu) or
+`journalctl -u dnf-automatic` (RHEL family).
+
 ### postgres — install PostgreSQL + a deployment role/database
 
 ```bash
@@ -866,6 +940,33 @@ watching a "rollback" redeploy the identical build. A failure in that state
 is in the image or in `.env.prod`, not in the upgrade.
 
 ```bash
+sudo serv-kun springboot update             # refresh nginx, postgres, certbot now
+sudo serv-kun springboot update --schedule  # do it every night at 03:30
+```
+
+Deploy updates the app. Everything else in the stack — nginx, postgres,
+certbot — runs whatever image setup first pulled, and a floating tag such as
+`postgres:18-alpine` only delivers its security fixes to a server that pulls
+it again. `update` pulls every service except the app and recreates the
+containers whose image changed; a night with nothing new changes nothing.
+
+- **The app is left out.** It goes through `deploy`, which health-checks the
+  new image and rolls back if it fails.
+- **Postgres stays on its major version.** `postgres:18-alpine` receives 18.x
+  patch releases, which need no migration. Moving to 19 is a dump and
+  restore, and never happens on its own.
+- **Frozen tags are named.** An image that is still old right after a fresh
+  pull comes from a tag nobody rebuilds any more, and pulling it nightly
+  changes nothing. `nginx:1.27-alpine` is the example that matters: it was
+  last rebuilt in April 2025, and stacks scaffolded before v1.5.2 pin it.
+  `update` reports such an image with a tag that is maintained
+  (`nginx:stable-alpine`), which `springboot init` now uses.
+
+`setup` schedules the nightly run itself, as a systemd timer named after the
+compose project (`serv-kun-update-<project>.timer`). See what it did with
+`journalctl -u serv-kun-update-<project>.service`.
+
+```bash
 sudo serv-kun springboot status   # docker compose ps + a health-endpoint check
 sudo serv-kun springboot logs     # tail -f the app container's logs
 ```
@@ -900,6 +1001,9 @@ What serv-kun adds on top:
 - `repo clone` — a read-only deploy key per repository, with its own ssh
   alias and GitHub's host keys pinned, owned by the user the deploy workflow
   pulls as
+- `updates` and `springboot update` — nightly patching of the host (Docker
+  Engine included, which the distro defaults skip) and of the stack's images,
+  ordered so upgrades and reboots don't collide, with frozen image tags named
 - `springboot` — `init`/`setup`/`deploy`/`status`/`logs` for a Dockerized
   Spring Boot + Postgres stack behind nginx, including Let's Encrypt
   bootstrap and health-checked deploys with automatic rollback

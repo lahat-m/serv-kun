@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -130,20 +129,8 @@ func preflightAppImage(proj compose.Project, answered string) error {
 // composeServiceImage is the image compose resolves for service, with the
 // env file applied, or "" if that can't be determined.
 func composeServiceImage(proj compose.Project, service string) string {
-	out, err := proj.Output("config", "--format", "json")
+	cfg, err := composeConfig(proj)
 	if err != nil {
-		return ""
-	}
-	var cfg struct {
-		Services map[string]struct {
-			Image string `json:"image"`
-		} `json:"services"`
-	}
-	// compose can print warnings ahead of the JSON.
-	if i := strings.Index(out, "{"); i > 0 {
-		out = out[i:]
-	}
-	if json.Unmarshal([]byte(out), &cfg) != nil {
 		return ""
 	}
 	return cfg.Services[service].Image
