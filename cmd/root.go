@@ -20,6 +20,7 @@ Commands:
   nginx ssl         Add SSL to an existing nginx config via Let's Encrypt
   user              Create a Linux user with sudo privileges
   ci                Grant the deploy user passwordless sudo for the commands CI runs
+  repo clone        Clone a GitHub repo through a read-only deploy key of its own
   ssh harden        Disable root login and password auth, with a lockout safety check
   ssh audit         Report SSH login attempts from the logs — who tried, who got in
   firewall          Default-deny inbound firewall allowing SSH, HTTP and HTTPS
@@ -73,7 +74,7 @@ func Execute(version string) {
 // Args: cobra.NoArgs and RunE: showHelp — see showHelp for why one without
 // the other silently does nothing. root_test.go enforces it.
 func parentCommands() []*cobra.Command {
-	return []*cobra.Command{nginxCmd, sshCmd, postgresCmd, springbootCmd}
+	return []*cobra.Command{nginxCmd, sshCmd, postgresCmd, repoCmd, springbootCmd}
 }
 
 // showHelp is the RunE for grouping commands, printing usage for a bare
@@ -93,8 +94,9 @@ func init() {
 	nginxCmd.AddCommand(nginxSetupCmd, nginxSSLCmd)
 	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
+	repoCmd.AddCommand(repoCloneCmd)
 	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
-	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, sshCmd, firewallCmd, postgresCmd, nodeCmd, springbootCmd)
+	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, postgresCmd, nodeCmd, springbootCmd)
 }
 
 // requireRoot exits with an actionable error if the current process isn't root.

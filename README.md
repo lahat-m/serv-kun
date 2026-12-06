@@ -6,6 +6,7 @@ config file editing required.
 
 - **nginx** — reverse proxy config + SSL via Let's Encrypt
 - **user** — create a Linux user with sudo privileges
+- **repo** — clone a private GitHub repo through a read-only deploy key of its own
 - **ssh** — disable root login and password auth with a lockout safety check, and audit login attempts from the logs
 - **firewall** — default-deny inbound via ufw/firewalld, allowing SSH, HTTP and HTTPS, with optional SSH rate limiting and source allow-listing
 - **postgres** — install PostgreSQL, create a deployment role/database, and back up/restore
@@ -209,9 +210,20 @@ Add a `Dockerfile` if you don't have one, then commit and push everything.
 ### Step 8 — Clone on the server
 
 ```bash
-sudo git clone https://github.com/lahat-m/kuniel.git /opt/kuniel
+sudo serv-kun repo clone lahat-m/kuniel
 cd /opt/kuniel
 ```
+
+| Prompt | Sample answer | What to use |
+|---|---|---|
+| Which user should own the checkout and run `git pull`? | `lahat` | The account CI logs in as (`HETZNER_SSH_USER` in step 10). The deploy workflow runs `git pull` as that user, not as root. |
+| Clone into | `/opt/kuniel` | Defaults to `/opt/<repo>`. This is `HETZNER_APP_DIR` in step 10. |
+
+The server has no key GitHub knows, so a plain `git clone` of a private repo
+fails with `Permission denied (publickey)`. `repo clone` creates a deploy key
+for this one repository, prints it with the link to add it on, waits while you
+paste it in (leave **Allow write access** unticked), checks GitHub accepts it,
+and clones.
 
 ### Step 9 — Bring up the stack
 
@@ -436,6 +448,63 @@ Three details it handles that a hand-written rule usually doesn't:
 `springboot setup` warns when it finds a scaffolded `deploy.yml` and the
 invoking user has no such rule, so this surfaces at setup rather than on the
 first push.
+
+### repo clone — clone a private repo with a deploy key
+
+```bash
+sudo serv-kun repo clone
+sudo serv-kun repo clone lahat-m/kuniel
+sudo serv-kun repo clone git@github.com:lahat-m/kuniel.git /opt/kuniel
+```
+
+A fresh server has no SSH key GitHub knows, so cloning a private repository
+fails with `Permission denied (publickey)`. Copying your personal key onto the
+server fixes that by handing the server everything your account can reach.
+This sets up a **deploy key** instead: one key, attached to one repository,
+read-only.
+
+It asks for the repository (`owner/name` or any GitHub URL), which user should
+own the checkout, and where to put it (default `/opt/<repo>`). Then it:
+
+1. creates an ed25519 key in that user's `~/.ssh`, named after the repository
+   (`deploy_lahat-m_kuniel`), or reuses it if a previous run made it
+2. adds a `Host github-lahat-m_kuniel` entry to that user's `~/.ssh/config`
+   selecting the key, and clones through that alias
+3. pins GitHub's published host keys for that entry
+4. prints the public key with the link to the repository's **Deploy keys**
+   page, and waits while you add it
+5. checks with GitHub that the key is accepted, and for which repository
+6. clones, owned by that user
+
+Details that matter:
+
+- **One key per repository.** GitHub refuses to attach the same deploy key to
+  a second repository, so a server running two projects needs two keys, and
+  ssh needs a different host name for each to know which to offer. That's
+  what the alias is for. `git pull` in the checkout uses it without being told.
+- **The checkout belongs to the user who pulls.** The workflow `springboot init`
+  scaffolds runs `git pull` over SSH as `HETZNER_SSH_USER`, without sudo. A
+  root-owned checkout with the key in `/root/.ssh` fails there on both counts,
+  so the key, the ssh config and the files all go to the user you name —
+  which should be that same account.
+- **No "authenticity of host can't be established" prompt.** GitHub's host
+  keys are written to a file of serv-kun's own (`~/.ssh/serv-kun_github_known_hosts`)
+  with `StrictHostKeyChecking yes`, so the first connection is checked against
+  GitHub's published fingerprints instead of trusted. A mismatch stops
+  before anything is cloned.
+- **GitHub's answer is read, not assumed.** A key that was added to your
+  *account* instead of the repository works, but reaches every repository
+  you can, and is reported as such. A key added to the wrong repository is
+  named. A key not added yet shows the instructions again, and you can check
+  again without starting over.
+- **Re-running is safe.** The key is reused, never regenerated (it may already
+  be on GitHub), and the ssh config entry is replaced rather than duplicated.
+  Pointed at an existing checkout of the same repository, it sets up the key
+  and offers to switch `origin` to the alias instead of cloning again.
+
+Adding the key on GitHub stays manual. Automating it would mean storing a
+GitHub token with admin rights on the server — far more than a read-only
+clone needs.
 
 ### ssh harden — disable root login and password authentication
 
@@ -828,6 +897,9 @@ What serv-kun adds on top:
   port from the running sshd and adding allow rules *before* the default
   policy takes effect, with opt-in per-source rate limiting on SSH and an
   opt-in source allow-list checked against live sessions before it applies
+- `repo clone` — a read-only deploy key per repository, with its own ssh
+  alias and GitHub's host keys pinned, owned by the user the deploy workflow
+  pulls as
 - `springboot` — `init`/`setup`/`deploy`/`status`/`logs` for a Dockerized
   Spring Boot + Postgres stack behind nginx, including Let's Encrypt
   bootstrap and health-checked deploys with automatic rollback

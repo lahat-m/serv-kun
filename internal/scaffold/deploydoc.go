@@ -24,10 +24,15 @@ and deploys are driven by [serv-kun](https://github.com/lahat-m/serv-kun)'s
 ## 2. Set up the app directory
 
 ` + "```" + `
-git clone <your-repo-url> /opt/{{.AppName}}
+sudo serv-kun repo clone <owner>/<repo> /opt/{{.AppName}}
 cd /opt/{{.AppName}}
 git checkout main
 ` + "```" + `
+
+That creates a read-only deploy key for this repository, shows you where to
+add it on GitHub, and clones once GitHub accepts it. When it asks which user
+owns the checkout, give the account CI logs in as — the deploy workflow runs
+` + "`git pull`" + ` as that user.
 
 ## 3. First deploy
 
