@@ -54,6 +54,11 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 	}, &includeCerts); err != nil {
 		return err
 	}
+
+	build, err := askImageBuild(proj.Dir)
+	if err != nil {
+		return err
+	}
 	fmt.Println()
 
 	projectName := initProjectName(proj.Dir, answers.AppName)
@@ -64,6 +69,10 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 		MaxBodySize:  answers.MaxBodySize,
 		IncludeCerts: includeCerts,
 		ProjectName:  projectName,
+		ImageBuild:   build.ImageBuild,
+		BuildTool:    build.BuildTool,
+		JavaVersion:  build.JavaVersion,
+		NodeBuild:    build.NodeBuild,
 	})
 	if err != nil {
 		return err
@@ -121,8 +130,108 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 		fmt.Printf("✓ %s\n", f.Path)
 	}
 
-	fmt.Println("\nNext: add a Dockerfile if this project doesn't have one yet, then run  sudo serv-kun springboot setup")
+	printInitNextSteps(proj.Dir, build.ImageBuild)
 	return nil
+}
+
+// The labels of the image-build question, in the order they are offered.
+const (
+	buildChoiceBuildpacks = "Spring Boot buildpacks (no Dockerfile needed)"
+	buildChoiceGenerate   = "Generate a Dockerfile"
+	buildChoiceOwn        = "Use my own Dockerfile"
+)
+
+type imageBuildAnswers struct {
+	ImageBuild  scaffold.ImageBuild
+	BuildTool   scaffold.BuildTool
+	JavaVersion string
+	NodeBuild   bool
+}
+
+// askImageBuild asks how CI should build the app image, which decides the
+// deploy workflow init writes and whether it writes a Dockerfile. The build
+// tool and Java version are read from the project's build files and only
+// asked for when they can't be found.
+func askImageBuild(dir string) (imageBuildAnswers, error) {
+	defaultChoice := buildChoiceBuildpacks
+	if scaffold.HasDockerfile(dir) {
+		defaultChoice = buildChoiceOwn
+	}
+	var choice string
+	if err := survey.AskOne(&survey.Select{
+		Message: "How should CI build the app's container image?",
+		Options: []string{buildChoiceBuildpacks, buildChoiceGenerate, buildChoiceOwn},
+		Default: defaultChoice,
+		Help: "Buildpacks: Spring Boot builds the image itself, nothing to maintain. " +
+			"Generate: init writes a Dockerfile (and .dockerignore) you can adjust. " +
+			"Own: deploy.yml builds the project's existing ./Dockerfile.",
+	}, &choice); err != nil {
+		return imageBuildAnswers{}, err
+	}
+
+	answers := imageBuildAnswers{ImageBuild: scaffold.BuildOwnDockerfile}
+	switch choice {
+	case buildChoiceBuildpacks:
+		answers.ImageBuild = scaffold.BuildBuildpacks
+	case buildChoiceGenerate:
+		answers.ImageBuild = scaffold.BuildGeneratedDockerfile
+	default:
+		return answers, nil
+	}
+
+	tool, found := scaffold.DetectBuildTool(dir)
+	if found {
+		fmt.Printf("✓ build tool: %s\n", tool)
+	} else {
+		var picked string
+		if err := survey.AskOne(&survey.Select{
+			Message: "Build tool (no pom.xml or build.gradle found here):",
+			Options: []string{string(scaffold.Maven), string(scaffold.Gradle)},
+		}, &picked); err != nil {
+			return answers, err
+		}
+		tool = scaffold.BuildTool(picked)
+	}
+	answers.BuildTool = tool
+	if answers.ImageBuild == scaffold.BuildGeneratedDockerfile && scaffold.DetectNodeBuild(dir, tool) {
+		answers.NodeBuild = true
+		fmt.Println("✓ the build runs Node (frontend plugin): the Dockerfile will install libatomic1 for it")
+	}
+
+	defaultVersion, found := scaffold.DetectJavaVersion(dir, tool)
+	if !found {
+		defaultVersion = "21"
+	}
+	if err := survey.AskOne(&survey.Input{
+		Message: "Java version to build and run with:",
+		Default: defaultVersion,
+		Help:    "the major version your project compiles for (java.version / toolchain), e.g. 21",
+	}, &answers.JavaVersion, survey.WithValidator(survey.Required)); err != nil {
+		return answers, err
+	}
+	return answers, nil
+}
+
+// printInitNextSteps tells the user what is left, which depends on how the
+// image will be built: a missing Dockerfile is only a problem when deploy.yml
+// is going to build one.
+func printInitNextSteps(dir string, build scaffold.ImageBuild) {
+	const setup = "sudo serv-kun springboot setup"
+	switch {
+	case build == scaffold.BuildBuildpacks:
+		fmt.Println("\nNext: commit and push. CI builds the image with Spring Boot's buildpacks, so no")
+		fmt.Printf("Dockerfile is needed. Then, on the server:  %s\n", setup)
+	case build == scaffold.BuildGeneratedDockerfile:
+		fmt.Println("\nNext: review the generated Dockerfile, then commit and push. Then, on the server:")
+		fmt.Printf("  %s\n", setup)
+	case scaffold.HasDockerfile(dir):
+		fmt.Printf("\nNext: commit and push. Then, on the server:  %s\n", setup)
+	default:
+		fmt.Println("\n⚠ deploy.yml builds the image from ./Dockerfile, and this project has none yet.")
+		fmt.Println("  Add one before pushing to main, or run init again and pick buildpacks or")
+		fmt.Println("  \"Generate a Dockerfile\". Then commit and push, and on the server:")
+		fmt.Printf("  %s\n", setup)
+	}
 }
 
 // initProjectName picks the compose project name the generated file declares.

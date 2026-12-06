@@ -60,10 +60,11 @@ while true; do
 done
 `
 
-// DeployWorkflow is copied verbatim — it uses ${{ github.repository }} and
-// ${{ github.actor }} rather than any hardcoded project name, so it's
-// already reusable as-is.
-const DeployWorkflow = `name: Build and deploy
+// The deploy workflow is assembled from three parts so every way of building
+// the image shares one deploy job (and the guards that job's tests pin). It
+// uses ${{ github.repository }} and ${{ github.actor }} rather than any
+// hardcoded project name, so it's reusable as-is.
+const workflowHeader = `name: Build and deploy
 
 on:
   push:
@@ -74,7 +75,11 @@ permissions:
   packages: write
 
 jobs:
-  build-and-push:
+`
+
+// dockerfileBuildJob builds ./Dockerfile with Buildx and pushes the image to
+// GHCR as :sha-<commit> and :latest.
+const dockerfileBuildJob = `  build-and-push:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -107,7 +112,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
+`
+
+const deployJob = `  deploy:
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
@@ -156,3 +163,7 @@ jobs:
             sudo serv-kun springboot deploy
             sudo docker image prune -f
 `
+
+// DeployWorkflow is the workflow for projects built from a Dockerfile (their
+// own, or one init generated).
+const DeployWorkflow = workflowHeader + dockerfileBuildJob + deployJob

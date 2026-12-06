@@ -222,8 +222,11 @@ serv-kun springboot init
 | Port the app listens on inside its container | `8080` | Your `server.port`. Container-internal — it is never published to the host. |
 | Max upload size | `50M` | Match your `spring.servlet.multipart.max-request-size`, or uploads fail at nginx with a confusing 413. |
 | Mount `certs/` into the app container? | `Yes` | Yes if you sign JWTs with RS256. No for HS256 or no auth. |
+| How should CI build the app's container image? | `Spring Boot buildpacks` | **Buildpacks**: Spring Boot builds the image itself; no `Dockerfile` to write or maintain. **Generate a Dockerfile**: init writes a `Dockerfile` and `.dockerignore` you can adjust. **Use my own Dockerfile**: the project's existing `./Dockerfile` (the default when there is one). |
+| Java version to build and run with | `21` | Read from `pom.xml` / `build.gradle`; only asked for buildpacks or a generated Dockerfile. The build tool (Maven or Gradle) is detected the same way. |
 
-Add a `Dockerfile` if you don't have one, then commit and push everything.
+`.github/workflows/deploy.yml` follows that choice. Commit and push everything; init's last line says
+what is still missing (for example, a `Dockerfile` when you picked "Use my own" and there is none yet).
 
 ### Step 9 — Clone on the server
 
@@ -864,8 +867,11 @@ Scaffolds that whole shape for a brand-new project: `docker-compose.prod.yml`,
 upload size, and whether to mount `certs/` for JWT keys. Doesn't require
 root (it only writes files); does require confirmation before overwriting
 anything that already exists, keeping a timestamped backup either way. You
-still need to add your own `Dockerfile` — that's build-specific enough per
-project that it isn't scaffolded.
+also asks how CI builds the image — Spring Boot buildpacks (no `Dockerfile`),
+a generated `Dockerfile` (multi-stage: the project's Maven or Gradle wrapper
+builds the jar, a JRE-only image runs it as a non-root user; Node-based
+frontend builds get the `libatomic1` their Node needs), or your own
+`Dockerfile` — and writes `deploy.yml` for that choice.
 
 The generated compose file names its own project — `name: <directory>-prod`
 at the top. Left to default, compose names a project after the directory it

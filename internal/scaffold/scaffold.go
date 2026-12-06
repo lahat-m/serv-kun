@@ -1,8 +1,9 @@
 // Package scaffold generates the infrastructure files a Kuniel-shaped
 // Spring Boot + Postgres project needs: docker-compose.prod.yml, nginx
-// config, the Postgres backup script, a GitHub Actions deploy workflow, and
-// a DEPLOY.md — so a new project gets the whole shape from `springboot
-// init` instead of copy-pasting another project's files.
+// config, the Postgres backup script, a GitHub Actions deploy workflow, a
+// DEPLOY.md and, when asked for, a Dockerfile — so a new project gets the
+// whole shape from `springboot init` instead of copy-pasting another
+// project's files.
 package scaffold
 
 // ComposeFile is the path Generate writes the production compose file to.
@@ -20,6 +21,12 @@ type File struct {
 
 // Generate renders every scaffolded file for the given params.
 func Generate(p Params) ([]File, error) {
+	if p.ImageBuild == "" {
+		p.ImageBuild = BuildOwnDockerfile
+	}
+	if err := validateBuild(p); err != nil {
+		return nil, err
+	}
 	compose, err := renderCompose(p)
 	if err != nil {
 		return nil, err
@@ -33,12 +40,23 @@ func Generate(p Params) ([]File, error) {
 		return nil, err
 	}
 
-	return []File{
+	files := []File{
 		{Path: ComposeFile, Content: compose},
 		{Path: "nginx/templates/app.conf.template", Content: nginxConf},
 		{Path: "nginx/conf.d/hardening.conf", Content: HardeningConf},
 		{Path: "scripts/backup-postgres.sh", Content: BackupScript, Exec: true},
-		{Path: ".github/workflows/deploy.yml", Content: DeployWorkflow},
+		{Path: ".github/workflows/deploy.yml", Content: renderDeployWorkflow(p)},
 		{Path: "DEPLOY.md", Content: deployDoc},
-	}, nil
+	}
+	if p.ImageBuild == BuildGeneratedDockerfile {
+		dockerfile, err := renderDockerfile(p)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files,
+			File{Path: "Dockerfile", Content: dockerfile},
+			File{Path: ".dockerignore", Content: DockerIgnore},
+		)
+	}
+	return files, nil
 }

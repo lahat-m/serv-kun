@@ -8,11 +8,15 @@ import (
 // Params describes the project-specific values scaffolded files are
 // generated from.
 type Params struct {
-	AppName      string // lowercase, used for container_name prefixes (e.g. "myapp")
-	AppPort      string // port the app listens on inside its container (e.g. "8080")
-	MaxBodySize  string // nginx client_max_body_size, e.g. "50M" — should match the app's multipart max-request-size
-	IncludeCerts bool   // mount ./certs into the app container (for RS256 JWT keys)
-	ProjectName  string // compose project name, written as the file's top-level name: key
+	AppName      string     // lowercase, used for container_name prefixes (e.g. "myapp")
+	AppPort      string     // port the app listens on inside its container (e.g. "8080")
+	MaxBodySize  string     // nginx client_max_body_size, e.g. "50M" — should match the app's multipart max-request-size
+	IncludeCerts bool       // mount ./certs into the app container (for RS256 JWT keys)
+	ProjectName  string     // compose project name, written as the file's top-level name: key
+	ImageBuild   ImageBuild // how CI builds the app image; empty means BuildOwnDockerfile
+	BuildTool    BuildTool  // maven or gradle; needed unless ImageBuild is BuildOwnDockerfile
+	JavaVersion  string     // Java major version, e.g. "21"; needed unless ImageBuild is BuildOwnDockerfile
+	NodeBuild    bool       // the build downloads Node (frontend plugin): the Dockerfile build stage needs libatomic
 }
 
 const composeTemplate = `# =============================================================

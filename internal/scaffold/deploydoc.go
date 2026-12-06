@@ -51,7 +51,9 @@ success.
 
 ## 4. Continuous deployment (GitHub Actions)
 
-` + "`.github/workflows/deploy.yml`" + ` builds the image, pushes it to GHCR,
+` + "`.github/workflows/deploy.yml`" + ` builds the image{{if eq .ImageBuild "buildpacks"}} with Spring Boot's
+buildpacks (no ` + "`Dockerfile`" + ` needed){{else}} from the project's ` + "`Dockerfile`" + `{{end}}, pushes it to GHCR as
+` + "`:sha-<commit>`" + ` and ` + "`:latest`" + `,
 then SSHes into the server and runs ` + "`sudo serv-kun springboot deploy`" + `
 — it pulls the latest ` + "`app`" + ` image, recreates just that one
 container, health-checks it, and **automatically rolls back** to the
