@@ -116,8 +116,8 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 		},
 		{
 			Name:     "appImage",
-			Prompt:   &survey.Input{Message: "App image:", Help: "e.g. ghcr.io/you/app:latest"},
-			Validate: survey.Required,
+			Prompt:   &survey.Input{Message: "App image:", Help: "The full path your CI pushes, e.g. ghcr.io/<owner>/<repo>:latest"},
+			Validate: validateImageRef,
 		},
 	}, &basics); err != nil {
 		return err
@@ -125,6 +125,7 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 	// survey stores the raw input; the validator only inspected the trimmed
 	// form, so normalize before this flows into paths and container args.
 	basics.AppDomain = strings.TrimSpace(basics.AppDomain)
+	basics.AppImage = strings.TrimSpace(basics.AppImage)
 	fmt.Println()
 
 	// ── always required: Postgres + CORS ────────────────────────────────────
@@ -332,6 +333,13 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("write %s: %w", proj.EnvFile, err)
 	}
 	fmt.Printf("✓ %s written\n\n", proj.EnvFile)
+
+	// Before keys, DNS or certbot: a missing or private image is the most
+	// likely failure on a first run, and found later it masquerades as a TLS
+	// problem. Needs .env.prod, since that is where compose reads APP_IMAGE.
+	if err := preflightAppImage(proj, answers.AppImage); err != nil {
+		return err
+	}
 
 	// ── JWT keys ─────────────────────────────────────────────────────────────
 	if answers.HasJWT {

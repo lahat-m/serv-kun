@@ -236,7 +236,7 @@ sudo serv-kun springboot setup
 | Docker is not installed. Install it now? | `Yes` | |
 | Domain this app will be served on | `kuniel.com` | Hostname only — no `https://`, no trailing slash, no port. |
 | Email for Let's Encrypt renewal notices | `lahat@kuniel.com` | A real, monitored inbox. Expiry warnings go here. |
-| App image | `ghcr.io/lahat-m/kuniel:latest` | Full registry path including tag. Must match the image your CI pushes. |
+| App image | `ghcr.io/lahat-m/kuniel:latest` | Full registry path including tag, all lowercase. Must match the image your CI pushes. A bare name like `kuniel` is refused: Docker would look for an official Docker Hub image of that name. Setup pulls the image before anything starts and stops with the reason if it can't; for a private repo, run `sudo docker login ghcr.io -u <github-username>` first, with a classic token scoped to `read:packages`. |
 | Postgres database name | `kuniel` | Default is `app`; naming it after the project is clearer. |
 | Postgres role name | `kuniel` | |
 | Postgres password | *(generated)* | Generate it — don't invent one: `openssl rand -base64 24`. Stored in `.env.prod` (mode `0600`). |
