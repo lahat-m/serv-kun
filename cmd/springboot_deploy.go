@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/lahat-m/serv-kun/internal/compose"
@@ -94,9 +95,41 @@ func runSpringbootDeploy(cmd *cobra.Command, _ []string) error {
 	// image that was just pulled, this branch is the common one, and the
 	// health check that follows would be judging a container this command
 	// never touched.
-	fmt.Println("Recreating app container...")
-	if err := proj.Run("up", "-d", "--no-deps", "--force-recreate", "app"); err != nil {
-		return fmt.Errorf("up: %w", err)
+	//
+	// --no-deps keeps a routine deploy from touching postgres and nginx, but
+	// it also means a stack that is not up — after `springboot clean`, a
+	// reboot with a stopped project, a `compose down` — gets an app container
+	// and nothing else: no database to connect to and no proxy on 443. The
+	// app crash-loops and the health check sees only the CDN's 521. So when
+	// anything besides the app is not running, bring the stack up with it.
+	notRunning := stoppedServices(proj, "app")
+	if len(notRunning) == 0 {
+		fmt.Println("Recreating app container...")
+		if err := proj.Run("up", "-d", "--no-deps", "--force-recreate", "app"); err != nil {
+			return fmt.Errorf("up: %w", err)
+		}
+	} else {
+		fmt.Printf("⚠ Not running: %s — starting them along with the app.\n", strings.Join(notRunning, ", "))
+		// Without --no-deps compose recreates a dependency whose config has
+		// drifted, so the postgres guard has to run first.
+		if err := requirePostgresUnchanged(proj); err != nil {
+			return err
+		}
+		// The app first, with its dependencies: compose starts postgres and
+		// waits for it to be healthy, and --force-recreate applies only to
+		// the service named — dependencies are recreated only with
+		// --always-recreate-deps.
+		fmt.Println("Recreating app container and starting its dependencies...")
+		if err := proj.Run("up", "-d", "--force-recreate", "app"); err != nil {
+			return fmt.Errorf("up: %w", err)
+		}
+		// Then whatever still has no container — nginx and the rest depend on
+		// the app rather than the other way round. --no-recreate leaves the
+		// containers just started alone.
+		fmt.Println("Starting the rest of the stack...")
+		if err := proj.Run("up", "-d", "--no-recreate"); err != nil {
+			return fmt.Errorf("up: %w", err)
+		}
 	}
 
 	fmt.Printf("Waiting for %s to become healthy...\n", healthURL)
@@ -107,12 +140,7 @@ func runSpringbootDeploy(cmd *cobra.Command, _ []string) error {
 	}
 
 	fmt.Printf("\n✗ New deploy failed health check: %s\n", err)
-	fmt.Println("\nLast 50 lines of app logs:")
-	printRule()
-	if err := proj.Run("logs", "--tail=50", "app"); err != nil {
-		fmt.Printf("(could not fetch logs: %s)\n", err)
-	}
-	printRule()
+	printAppFailure(proj)
 
 	if alreadyOnNewImage {
 		return fmt.Errorf("the app was already running %s before this deploy, so there is no earlier image to roll back to — "+
