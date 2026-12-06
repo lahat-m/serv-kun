@@ -80,11 +80,29 @@ func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("pull failed — nothing was recreated: %w", err)
 	}
 
+	// Checked after the pull, so the new image's own PG_MAJOR is known. This
+	// runs unattended at night: a compose file changed by hand or by a
+	// dependency bot must not become an empty database before anyone looks.
+	blocked := guardPostgres(proj, cfg, services)
+	if len(blocked) > 0 {
+		reportPostgresGuard(blocked)
+		var safe []string
+		for _, svc := range services {
+			if _, held := blocked[svc]; !held {
+				safe = append(safe, svc)
+			}
+		}
+		services = safe
+		fmt.Println()
+	}
+
 	// Only the listed services, and none of their dependencies: nginx
 	// depends on app, and app is deploy's to change.
-	if out, err := proj.Output(append([]string{"up", "-d", "--no-deps"}, services...)...); err != nil {
-		fmt.Println(out)
-		return fmt.Errorf("compose up: %w", err)
+	if len(services) > 0 {
+		if out, err := proj.Output(append([]string{"up", "-d", "--no-deps"}, services...)...); err != nil {
+			fmt.Println(out)
+			return fmt.Errorf("compose up: %w", err)
+		}
 	}
 
 	after := containerImages(proj, services)
@@ -101,6 +119,13 @@ func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
 	}
 
 	warnStaleImages(cfg, services)
+
+	// Fail the run, so a held-back database shows in `systemctl --failed`
+	// and the timer's journal rather than only in output nobody reads.
+	if len(blocked) > 0 {
+		return fmt.Errorf("left %s as it is: the compose file would start it on an empty database",
+			strings.Join(sortedKeys(blocked), ", "))
+	}
 	return nil
 }
 
@@ -117,11 +142,23 @@ func absProject(proj compose.Project) (compose.Project, error) {
 
 // stackConfig is the part of `docker compose config` this needs.
 type stackConfig struct {
-	Name     string `json:"name"`
-	Services map[string]struct {
-		Image string          `json:"image"`
-		Build json.RawMessage `json:"build"`
-	} `json:"services"`
+	Name     string                  `json:"name"`
+	Services map[string]stackService `json:"services"`
+	// Volumes maps each volume key to its real name (<project>_<key>, or
+	// whatever `name:` overrides it with).
+	Volumes map[string]struct {
+		Name string `json:"name"`
+	} `json:"volumes"`
+}
+
+type stackService struct {
+	Image   string          `json:"image"`
+	Build   json.RawMessage `json:"build"`
+	Volumes []struct {
+		Type   string `json:"type"`
+		Source string `json:"source"`
+		Target string `json:"target"`
+	} `json:"volumes"`
 }
 
 // pullable lists the services that run a registry image, sorted, leaving out

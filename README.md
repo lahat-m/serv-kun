@@ -955,6 +955,15 @@ containers whose image changed; a night with nothing new changes nothing.
 - **Postgres stays on its major version.** `postgres:18-alpine` receives 18.x
   patch releases, which need no migration. Moving to 19 is a dump and
   restore, and never happens on its own.
+- **A changed database is held back.** If the compose file has meanwhile
+  moved Postgres to a new major version or a different data volume — edited
+  by hand, or merged from a dependency bot's pull request — `update` leaves
+  the database container running as it is, updates everything else, and
+  fails the run so it shows up in `systemctl --failed`. Either change would
+  otherwise bring Postgres back healthy on an empty database, with the data
+  left untouched where nothing reads it. `setup` and `tls` refuse to start
+  for the same reason, since both start postgres along the way. See
+  [Upgrading Postgres](#upgrading-postgres-to-a-new-major-version).
 - **Frozen tags are named.** An image that is still old right after a fresh
   pull comes from a tag nobody rebuilds any more, and pulling it nightly
   changes nothing. `nginx:1.27-alpine` is the example that matters: it was
@@ -969,6 +978,69 @@ compose project (`serv-kun-update-<project>.timer`). See what it did with
 ```bash
 sudo serv-kun springboot status   # docker compose ps + a health-endpoint check
 sudo serv-kun springboot logs     # tail -f the app container's logs
+```
+
+### Upgrading Postgres to a new major version
+
+Changing `postgres:18-alpine` to `postgres:19-alpine` is not an upgrade on
+its own. A new major version can't read the previous one's data files, and
+from 18 on the official image keeps them in a per-version directory
+(`/var/lib/postgresql/18/docker`), so a 19 container on the same volume
+doesn't fail — it initialises an empty database in `19/` and starts. The
+stack comes up healthy, the app recreates its tables, and the old data sits
+in `18/` where nothing reads it. Renaming the data volume does the same.
+serv-kun refuses to recreate the database either way; this is how to do it
+on purpose.
+
+Run each command on its own and wait for the prompt before the next. Pasting
+the block in one go lets `exec` swallow the lines after it.
+
+```bash
+cd /opt/kuniel
+DC="docker compose -f docker-compose.prod.yml --env-file .env.prod"
+
+# 1. Stop writers, and dump the database.
+sudo $DC stop app backup
+sudo $DC exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' < /dev/null > ~/pg-before-upgrade.dump
+head -c 5 ~/pg-before-upgrade.dump; echo     # must print PGDMP — stop here if not
+```
+
+2. In the repository, change **both** `postgres` and `backup` to the new
+   image, keep the data volume as it is, commit, push, and `git pull` on the
+   server. The backup service runs `pg_dump`, which must be at least as new
+   as the server.
+
+```bash
+# 3. Recreate the database on the new version, and restore into it.
+sudo $DC up -d --no-deps --force-recreate postgres
+sudo $DC exec -T postgres sh -c 'until pg_isready -U "$POSTGRES_USER"; do sleep 1; done' < /dev/null
+sudo $DC exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction --exit-on-error' < ~/pg-before-upgrade.dump
+
+# 4. Bring everything back.
+sudo $DC up -d
+sudo serv-kun springboot status
+```
+
+Step 3 bypasses serv-kun on purpose: `up -d --force-recreate postgres` is
+the one place the switch is meant to happen. The old version's files stay on
+the volume (`/var/lib/postgresql/18`), so going back is a matter of the
+previous image tag. Once you're satisfied, remove them with
+`sudo $DC exec postgres rm -rf /var/lib/postgresql/18`.
+
+If your repository uses Renovate, stop it from proposing major Postgres
+bumps — they look like any other one-line image update:
+
+```json
+{
+  "packageRules": [
+    {
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}
 ```
 
 ## Acknowledgements

@@ -230,6 +230,12 @@ func parseCertState(out string) (certState, string) {
 // self-signed cert so nginx *can* start, deletes it, asks certbot for the
 // real one over the HTTP-01 challenge, then reloads nginx with it.
 func bootstrapTLS(proj compose.Project, domain, email string) error {
+	// `up -d nginx` below starts nginx's dependencies too, and recreates any
+	// whose config changed — postgres included, via app.
+	if err := requirePostgresUnchanged(proj); err != nil {
+		return err
+	}
+
 	fmt.Println("\nBootstrapping TLS certificate...")
 
 	// The domain is passed as a positional argument rather than interpolated

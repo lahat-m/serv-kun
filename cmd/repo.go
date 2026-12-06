@@ -487,7 +487,8 @@ func adoptCheckout(owner *user.User, repo deploykey.Repo, dir string, co *checko
 			holder = u.Username
 		}
 		fmt.Printf("\n⚠ %s is owned by %s, not %s, so `git pull` as %s will fail.\n", dir, holder, owner.Username, owner.Username)
-		fmt.Printf("  Hand it over with:  sudo chown -R %s: %s\n", owner.Username, dir)
+		fmt.Println("  Hand it over, leaving certs/ and .env.prod with their current owners:")
+		fmt.Printf("    %s\n", handOverCommand(owner.Username, dir))
 		return nil
 	}
 
@@ -519,4 +520,24 @@ func adoptCheckout(owner *user.User, repo deploykey.Repo, dir string, co *checko
 	}
 	fmt.Printf("✓ origin now %s\n", repo.CloneURL())
 	return nil
+}
+
+// handOverCommand gives dir to user without touching what a deployed stack
+// needs owned by someone else: certs/ belongs to the app container's user, so
+// the app can read its JWT signing key, and .env.prod is root's at 0600
+// because it holds the database password. A plain `chown -R` takes both — the
+// app then fails at its next restart on a key it can no longer open.
+func handOverCommand(user, dir string) string {
+	// The .env.prod* pattern is quoted so find matches it, not the shell.
+	return fmt.Sprintf(`sudo find %s \( -path %s -o -path %s \) -prune -o -exec chown %s:%s {} +`,
+		shellQuote(dir), shellQuote(filepath.Join(dir, "certs")),
+		shellQuote(filepath.Join(dir, ".env.prod")+"*"), user, user)
+}
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`*?[]{}()<>|&;#~!") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

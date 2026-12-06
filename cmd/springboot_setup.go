@@ -415,6 +415,9 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 	}
 
 	fmt.Println("\nStarting the full stack...")
+	if err := requirePostgresUnchanged(proj); err != nil {
+		return err
+	}
 	if err := proj.Run("up", "-d"); err != nil {
 		return fmt.Errorf("compose up: %w", err)
 	}
