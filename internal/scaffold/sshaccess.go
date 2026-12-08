@@ -141,7 +141,14 @@ jobs:
             umask 077
             new=$(mktemp)
             if [ -n "$GH_USER" ]; then
-              curl -fsSL "https://github.com/$GH_USER.keys" | awk -v c="github.com/$GH_USER" 'NF == 2 { $0 = $0 " " c } NF { print }' > "$new"
+              # Not piped straight into awk: a pipeline's status is awk's, and a
+              # failed fetch would read as "no usable key".
+              if ! gh_keys=$(curl -fsSL "https://github.com/$GH_USER.keys"); then
+                echo "Could not fetch github.com/$GH_USER.keys — is the username right, and does this server reach GitHub?"
+                rm -f "$new"
+                exit 1
+              fi
+              printf '%s\n' "$gh_keys" | awk -v c="github.com/$GH_USER" 'NF == 2 { $0 = $0 " " c } NF { print }' > "$new"
             fi
             [ -z "$PUB_KEY" ] || printf '%s\n' "$PUB_KEY" >> "$new"
             mkdir -p ~/.ssh

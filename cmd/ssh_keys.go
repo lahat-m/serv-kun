@@ -125,9 +125,15 @@ type keysAccount struct {
 func resolveKeysAccount(cmd *cobra.Command) (keysAccount, error) {
 	name, _ := cmd.Flags().GetString("user")
 	if name == "" {
-		name = os.Getenv("SUDO_USER")
+		// From a root console SUDO_USER is unset, and through `sudo -i` or
+		// `sudo su` it can be root: neither says which account is meant.
+		// root itself is fine when named — a server still logging in as
+		// root, Hetzner's default, needs its keys managed too.
+		if name = os.Getenv("SUDO_USER"); name == "root" {
+			name = ""
+		}
 	}
-	if name == "" || name == "root" {
+	if name == "" {
 		return keysAccount{}, errors.New("name the account with --user — from a root console there is no sudo user to default to")
 	}
 	u, err := user.Lookup(name)
@@ -418,6 +424,10 @@ func checkLoginPath(acct keysAccount) {
 		}
 		if akf := settings["authorizedkeysfile"]; akf != "" && !strings.Contains(akf, ".ssh/authorized_keys") {
 			warnings = append(warnings, fmt.Sprintf("sshd reads keys from %q, not ~/.ssh/authorized_keys", akf))
+		}
+		if acct.uid == 0 && settings["permitrootlogin"] == "no" {
+			warnings = append(warnings, "sshd has PermitRootLogin no — root can't log in over SSH with any key; "+
+				"add the key to an ordinary account with sudo instead")
 		}
 	}
 
