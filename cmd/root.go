@@ -33,6 +33,7 @@ Commands:
   springboot setup  Bootstrap docker, .env.prod, JWT keys, TLS, and bring the stack up
   springboot deploy Pull the latest app image and redeploy, with automatic rollback
   springboot update Pull patched nginx/postgres/certbot images; --schedule runs it nightly
+  springboot postgres-upgrade  Move Postgres to a new major version (--to 19), keeping the data
   springboot tls    Issue or reissue the TLS certificate, without re-running setup
   springboot clean  Delete the stack's containers, images, and build cache, keeping volumes
   springboot status Show container status and check the app's health endpoint
@@ -97,7 +98,7 @@ func init() {
 	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
 	repoCmd.AddCommand(repoCloneCmd)
-	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
+	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
 	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, updatesCmd, postgresCmd, nodeCmd, springbootCmd)
 }
 

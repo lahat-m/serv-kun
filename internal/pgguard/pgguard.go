@@ -1,14 +1,15 @@
 // Package pgguard decides whether recreating a Postgres container would
 // quietly start it on an empty database.
 //
-// Neither failure looks like one. A new major version can't read the old
-// data files, and the official image (18 and later) keeps them in a
-// per-version directory — /var/lib/postgresql/18/docker — so a 19 container
-// on the same volume doesn't fail, it initialises a fresh cluster in 19/ and
-// starts. A renamed volume does the same from scratch. Either way the stack
-// comes up healthy, the app creates its tables again, and the data sits
+// A new major version can't read the old data files. The official image
+// from 18 on keeps them in a per-version directory — /var/lib/postgresql/18/
+// docker — and a 19 container that finds 18's there refuses to initialise, so
+// the database crash-loops and the site goes down with it. Older layouts and
+// a renamed volume are worse because they don't look like a failure: a fresh
+// cluster starts, the app creates its tables again, and the data sits
 // untouched somewhere nothing reads it. The fix is a dump and restore done on
-// purpose, never a container recreated at 03:30 by a timer.
+// purpose (springboot postgres-upgrade), never a container recreated at 03:30
+// by a timer.
 package pgguard
 
 import (

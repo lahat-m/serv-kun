@@ -152,9 +152,13 @@ type stackConfig struct {
 }
 
 type stackService struct {
-	Image   string          `json:"image"`
-	Build   json.RawMessage `json:"build"`
-	Volumes []struct {
+	Image string          `json:"image"`
+	Build json.RawMessage `json:"build"`
+	// Environment values are null for a variable passed through unset.
+	Environment map[string]*string `json:"environment"`
+	Entrypoint  []string           `json:"entrypoint"`
+	Command     []string           `json:"command"`
+	Volumes     []struct {
 		Type   string `json:"type"`
 		Source string `json:"source"`
 		Target string `json:"target"`

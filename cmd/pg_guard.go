@@ -123,8 +123,10 @@ func reportPostgresGuard(blocked map[string][]string) {
 	}
 	fmt.Println()
 	fmt.Println("  A new major version or data volume is a migration: dump the database,")
-	fmt.Println("  switch, restore. Steps: \"Upgrading Postgres to a new major version\" in")
-	fmt.Println("  https://github.com/lahat-m/serv-kun#upgrading-postgres-to-a-new-major-version")
+	fmt.Println("  switch, restore. For a new major version, put the compose file back to")
+	fmt.Println("  what is running and let serv-kun do it:")
+	fmt.Println("    sudo serv-kun springboot postgres-upgrade --to <major>")
+	fmt.Println("  Other changes: https://github.com/lahat-m/serv-kun#upgrading-postgres-to-a-new-major-version")
 	fmt.Println("  To stay where you are instead, put the compose file back to what is running.")
 }
 

@@ -373,6 +373,7 @@ sudo serv-kun springboot logs     # tail the app logs
 sudo serv-kun springboot deploy   # manual redeploy, with automatic rollback
 sudo serv-kun springboot update   # pull patched nginx/postgres/certbot now (also runs nightly)
 sudo serv-kun springboot tls      # reissue the certificate, without re-running setup
+sudo serv-kun springboot postgres-upgrade --to 19   # new Postgres major version, data carried over
 ```
 
 > **Resetting the stack:** `docker compose down` (no `-v`) rebuilds every
@@ -989,49 +990,54 @@ sudo serv-kun springboot logs     # tail -f the app container's logs
 ### Upgrading Postgres to a new major version
 
 Changing `postgres:18-alpine` to `postgres:19-alpine` is not an upgrade on
-its own. A new major version can't read the previous one's data files, and
-from 18 on the official image keeps them in a per-version directory
-(`/var/lib/postgresql/18/docker`), so a 19 container on the same volume
-doesn't fail — it initialises an empty database in `19/` and starts. The
-stack comes up healthy, the app recreates its tables, and the old data sits
-in `18/` where nothing reads it. Renaming the data volume does the same.
-serv-kun refuses to recreate the database either way; this is how to do it
-on purpose.
-
-Run each command on its own and wait for the prompt before the next. Pasting
-the block in one go lets `exec` swallow the lines after it.
+its own. A new major version can't read the previous one's data files. From
+18 on, the official image keeps them in a per-version directory
+(`/var/lib/postgresql/18/docker`), and a 19 container that finds 18's data
+there refuses to start, so the site goes down. With an older layout or a
+renamed data volume it is worse: an empty database starts, the app
+recreates its tables, and the old data sits where nothing reads it.
+serv-kun refuses to recreate the database either way. To upgrade, run:
 
 ```bash
 cd /opt/kuniel
-DC="docker compose -f docker-compose.prod.yml --env-file .env.prod"
-
-# 1. Stop writers, and dump the database.
-sudo $DC stop app backup
-sudo $DC exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' < /dev/null > ~/pg-before-upgrade.dump
-head -c 5 ~/pg-before-upgrade.dump; echo     # must print PGDMP — stop here if not
+sudo serv-kun springboot postgres-upgrade --to 19
 ```
 
-2. In the repository, change **both** `postgres` and `backup` to the new
-   image, keep the data volume as it is, commit, push, and `git pull` on the
-   server. The backup service runs `pg_dump`, which must be at least as new
-   as the server.
+It checks everything it can before stopping anything, then:
 
-```bash
-# 3. Recreate the database on the new version, and restore into it.
-sudo $DC up -d --no-deps --force-recreate postgres
-sudo $DC exec -T postgres sh -c 'until pg_isready -U "$POSTGRES_USER"; do sleep 1; done' < /dev/null
-sudo $DC exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --single-transaction --exit-on-error' < ~/pg-before-upgrade.dump
+1. stops the stack, starts the old version on its data in an isolated
+   container, and dumps the database to `/var/backups/serv-kun/` (this file
+   is also your backup);
+2. creates the new version's cluster beside the old one in another isolated
+   container, restores the dump into it, and compares the row count of every
+   table with the count before the dump;
+3. changes the image of every service on the old postgres tag in the compose
+   file (the backup service too: `pg_dump` must be at least as new as the
+   server), recreates the database on the new version, and brings the stack
+   back.
 
-# 4. Bring everything back.
-sudo $DC up -d
-sudo serv-kun springboot status
-```
+If a step fails, the stack is put back on the old version. The old data
+files are never written to: going back later is a matter of the old image
+tag. The command prints how to reclaim their space once you're satisfied.
 
-Step 3 bypasses serv-kun on purpose: `up -d --force-recreate postgres` is
-the one place the switch is meant to happen. The old version's files stay on
-the volume (`/var/lib/postgresql/18`), so going back is a matter of the
-previous image tag. Once you're satisfied, remove them with
-`sudo $DC exec postgres rm -rf /var/lib/postgresql/18`.
+Commit the same image change in the repository, or the next pull of the
+compose file reverts it. If the compose file already names the new version,
+for example because you pulled that change first, run it without `--to`.
+That also works when the stack is down, for instance after
+`springboot clean` kept the volumes: the data to migrate is found on the
+volume.
+
+What it does not do:
+
+- **A cluster with other databases or roles** is refused rather than
+  half-migrated. Only `POSTGRES_DB`, owned by `POSTGRES_USER`, is moved.
+- **The layout before 18**, with the volume mounted at
+  `/var/lib/postgresql/data`, can't hold two versions in one place. Change
+  the mount to `/var/lib/postgresql` (same volume) in the same edit, and the
+  new version is created in `19/docker` inside it.
+- **Downtime** lasts from the dump until the stack is back: roughly the time
+  to dump and restore the database, under a minute for a small
+  one.
 
 If your repository uses Renovate, stop it from proposing major Postgres
 bumps — they look like any other one-line image update:
