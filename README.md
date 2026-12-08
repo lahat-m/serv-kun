@@ -379,7 +379,7 @@ sudo serv-kun springboot tls      # reissue the certificate, without re-running 
 > container while leaving the volumes alone, which is what you almost always
 > want. `-v` also destroys `certbot-certs` — leaving nginx unable to start and
 > certbot unable to help, because its loop only *renews* certificates that
-> already exist — along with `postgres-data` and, less obviously,
+> already exist — along with `pgdata` and, less obviously,
 > `postgres-backups`: the nightly dumps that would have undone the mistake.
 > If you have already done it, `springboot tls` is the way back.
 
@@ -885,7 +885,7 @@ hand-typed `docker compose -f docker-compose.prod.yml` commands get it too,
 which matters — those are the ones that do the damage.
 
 Pick that name before the first `up` and leave it. The project name prefixes
-every volume, so changing it later points the stack at `<newname>_postgres-data`,
+every volume, so changing it later points the stack at `<newname>_pgdata`,
 starts it on an empty database, and strands the real one under the old prefix.
 `init` warns before overwriting a compose file that is already running under a
 different name.

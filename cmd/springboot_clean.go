@@ -25,7 +25,7 @@ Run interactively, it asks which of those to delete, and lists every named
 volume alongside them. Nothing is selected for a volume unless you select it:
 the volumes are the only thing on the host that cannot be recovered by
 pulling again, which is why this command exists separately from
-"docker compose down -v" — -v takes postgres-data, postgres-backups, and
+"docker compose down -v" — -v takes pgdata, postgres-backups, and
 certbot-certs with it, the mistake the README warns about and that
 "springboot tls" exists to partially undo. Selecting a volume asks again,
 by name, before anything is deleted.

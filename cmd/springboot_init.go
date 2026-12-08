@@ -63,6 +63,16 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 
 	projectName := initProjectName(proj.Dir, answers.AppName)
 
+	// Keep the data volume an already-deployed compose file uses: stacks
+	// scaffolded before pgdata became the default call it postgres-data, and
+	// regenerating under the new key would start them on an empty volume.
+	dataVolume := scaffold.DefaultDataVolume
+	if existing, err := os.ReadFile(filepath.Join(proj.Dir, scaffold.ComposeFile)); err == nil {
+		if v := scaffold.ExistingDataVolume(string(existing)); v != "" {
+			dataVolume = v
+		}
+	}
+
 	files, err := scaffold.Generate(scaffold.Params{
 		AppName:      answers.AppName,
 		AppPort:      answers.AppPort,
@@ -73,12 +83,14 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 		BuildTool:    build.BuildTool,
 		JavaVersion:  build.JavaVersion,
 		NodeBuild:    build.NodeBuild,
+		DataVolume:   dataVolume,
 	})
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("Compose project: %s — volumes will be named %s_*\n\n", projectName, projectName)
+	fmt.Printf("Compose project: %s — volumes will be named %s_* (database: %s_%s)\n\n",
+		projectName, projectName, projectName, dataVolume)
 
 	for _, f := range files {
 		fullPath := filepath.Join(proj.Dir, f.Path)
@@ -92,7 +104,7 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 			if f.Path == scaffold.ComposeFile {
 				if current := compose.ProjectNameOf(proj.Dir, f.Path); current != "" && current != projectName {
 					fmt.Printf("\n⚠ The existing %s runs as compose project %q; this one would be %q.\n", f.Path, current, projectName)
-					fmt.Printf("  Overwriting renames the volume prefix: %s_postgres-data and every other\n", current)
+					fmt.Printf("  Overwriting renames the volume prefix: %s_%s and every other\n", current, dataVolume)
 					fmt.Printf("  %s_* volume would be left behind, and the stack would start on empty\n", current)
 					fmt.Println("  ones. If this project is already deployed, skip this file, or keep the")
 					fmt.Printf("  old name by editing `name:` back to %q before the next up.\n\n", current)

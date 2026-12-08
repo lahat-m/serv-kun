@@ -195,3 +195,57 @@ func TestComposeInfraImagesUseMaintainedTags(t *testing.T) {
 		t.Errorf("compose pins a postgres minor (%s); pin the major only, e.g. postgres:18-alpine", m)
 	}
 }
+
+func TestComposeKeepsDatabaseOnPgdata(t *testing.T) {
+	files, err := Generate(testParams())
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	compose := files[0].Content
+	for _, want := range []string{"      - pgdata:/var/lib/postgresql\n", "\nvolumes:\n  pgdata:\n"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("compose file missing %q\n---\n%s", want, compose)
+		}
+	}
+	if strings.Contains(compose, "postgres-data") {
+		t.Error("compose file still mentions postgres-data")
+	}
+	if got := ExistingDataVolume(compose); got != "pgdata" {
+		t.Errorf("ExistingDataVolume of a generated file = %q, want pgdata", got)
+	}
+}
+
+// Regenerating a compose file that was deployed under another key must keep
+// it: the key names the volume, and a new one starts on an empty database.
+func TestComposeKeepsAnExistingDataVolume(t *testing.T) {
+	p := testParams()
+	p.DataVolume = "postgres-data"
+	files, err := Generate(p)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	compose := files[0].Content
+	if !strings.Contains(compose, "      - postgres-data:/var/lib/postgresql\n") || !strings.Contains(compose, "\n  postgres-data:\n") {
+		t.Errorf("compose file does not keep postgres-data\n---\n%s", compose)
+	}
+	if strings.Contains(compose, "pgdata") {
+		t.Error("compose file declares pgdata as well")
+	}
+}
+
+func TestExistingDataVolume(t *testing.T) {
+	cases := map[string]string{
+		"      - postgres-data:/var/lib/postgresql\n":      "postgres-data",
+		"      - pgdata:/var/lib/postgresql/data   # db\n": "pgdata",
+		"      - \"db_vol:/var/lib/postgresql/\"\n":        "db_vol",
+		"      - pgdata:/var/lib/postgresql:rw\n":          "pgdata",
+		"      - ./data:/var/lib/postgresql\n":             "", // a bind mount names no volume
+		"      - postgres-backups:/backups\n":              "",
+		"      - pgdata:/var/lib/postgresql/18/docker\n":   "",
+	}
+	for in, want := range cases {
+		if got := ExistingDataVolume(in); got != want {
+			t.Errorf("ExistingDataVolume(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

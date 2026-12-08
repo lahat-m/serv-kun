@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"bytes"
+	"regexp"
 	"text/template"
 )
 
@@ -17,6 +18,26 @@ type Params struct {
 	BuildTool    BuildTool  // maven or gradle; needed unless ImageBuild is BuildOwnDockerfile
 	JavaVersion  string     // Java major version, e.g. "21"; needed unless ImageBuild is BuildOwnDockerfile
 	NodeBuild    bool       // the build downloads Node (frontend plugin): the Dockerfile build stage needs libatomic
+	DataVolume   string     // volume key Postgres keeps its data on; empty means DefaultDataVolume
+}
+
+// DefaultDataVolume is the volume key a new stack keeps its database on, so
+// the volume is <project>_pgdata.
+const DefaultDataVolume = "pgdata"
+
+// existingDataVolume matches the short-syntax volume line that mounts a named
+// volume at the Postgres data directory, in either image layout.
+var existingDataVolume = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*["']?([A-Za-z0-9][A-Za-z0-9_.-]*):/var/lib/postgresql(?:/data)?/?(?::[a-z,]+)?["']?[ \t]*(?:#.*)?$`)
+
+// ExistingDataVolume returns the volume key an existing compose file keeps
+// Postgres data on, or "" when it has none in the short syntax. Regenerating
+// the file must keep it: the key names the volume, and a different one
+// starts the database on an empty volume with the data left behind.
+func ExistingDataVolume(compose string) string {
+	if m := existingDataVolume.FindStringSubmatch(compose); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 const composeTemplate = `# =============================================================
@@ -43,7 +64,7 @@ const composeTemplate = `# =====================================================
 # --remove-orphans deletes the rest of the stack.
 #
 # Change it only before the first "up". The project name prefixes every
-# volume ({{.ProjectName}}_postgres-data and the rest), so renaming it later
+# volume ({{.ProjectName}}_{{.DataVolume}} and the rest), so renaming it later
 # leaves the existing data behind and starts the stack on empty volumes.
 name: {{.ProjectName}}
 
@@ -80,7 +101,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - {{.DataVolume}}:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -156,7 +177,7 @@ services:
       /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot; sleep 12h & wait $${!}; done"
 
 volumes:
-  postgres-data:
+  {{.DataVolume}}:
     driver: local
   postgres-backups:
     driver: local
@@ -171,6 +192,9 @@ networks:
 `
 
 func renderCompose(p Params) (string, error) {
+	if p.DataVolume == "" {
+		p.DataVolume = DefaultDataVolume
+	}
 	return render("compose", composeTemplate, p)
 }
 
