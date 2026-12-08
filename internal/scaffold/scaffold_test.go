@@ -255,7 +255,10 @@ func TestExistingDataVolume(t *testing.T) {
 // a run: or script: block, ${{ inputs.x }} would be shell injection; it has to
 // arrive as an environment variable and be checked before it is used.
 func TestSSHAccessWorkflowKeepsInputsOutOfScripts(t *testing.T) {
-	w := SSHAccessWorkflow
+	w, err := SSHAccessWorkflowFor("kuniel")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, block := range []string{"run: |", "script: |"} {
 		i := strings.Index(w, block)
 		if i < 0 {
@@ -272,7 +275,9 @@ func TestSSHAccessWorkflowKeepsInputsOutOfScripts(t *testing.T) {
 	for _, want := range []string{
 		"workflow_dispatch:",
 		"envs: GH_USER,PUB_KEY,SERVER_USER",
-		"sudo -n serv-kun ssh keys add \"$@\"",
+		"sudo -n serv-kun ssh keys add --name kuniel \"$@\"",
+		"ssh-keygen -t ed25519 -f ~/.ssh/kuniel -C",
+		"~/.ssh/kuniel.pub",
 		"*PRIVATE*)",
 		"permissions:\n  contents: read",
 	} {
@@ -282,5 +287,34 @@ func TestSSHAccessWorkflowKeepsInputsOutOfScripts(t *testing.T) {
 	}
 	if strings.Contains(w, "\t") {
 		t.Error("YAML must not contain tabs")
+	}
+}
+
+func TestSSHAccessWorkflowNamesKeysAfterTheServer(t *testing.T) {
+	files, err := Generate(testParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow, doc string
+	for _, f := range files {
+		switch f.Path {
+		case SSHAccessWorkflowPath:
+			workflow = f.Content
+		case "DEPLOY.md":
+			doc = f.Content
+		}
+	}
+	for _, c := range []string{workflow, doc} {
+		if !strings.Contains(c, "ssh-keygen -t ed25519 -f ~/.ssh/myapp ") || strings.Contains(c, "id_ed25519") {
+			t.Errorf("want the key named after the app (~/.ssh/myapp), not id_ed25519:\n%s", c)
+		}
+	}
+	if strings.Contains(workflow, "__NAME__") {
+		t.Error("placeholder left in the workflow")
+	}
+	for _, bad := range []string{"", "has space", "a/b", "-lead", "x;rm"} {
+		if _, err := SSHAccessWorkflowFor(bad); err == nil {
+			t.Errorf("SSHAccessWorkflowFor(%q) accepted", bad)
+		}
 	}
 }

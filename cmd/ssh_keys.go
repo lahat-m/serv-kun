@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/user"
@@ -32,23 +33,24 @@ it logged in and from where, read from sshd's log.
 That is how to tell a lost machine's key from the one CI deploys with: CI's
 logs in on every deploy, from GitHub's addresses.
 
-Getting into a server whose only key was on a lost machine:
+Getting into a server whose only key was on a lost machine. Keys are named
+after the server they open, kuniel here:
 
-  MANUAL  On the new machine: ssh-keygen -t ed25519 -C "<machine name>"
-  MANUAL  Add the .pub to your GitHub account (Settings > SSH and GPG keys).
+  MANUAL  On the new machine: ssh-keygen -t ed25519 -f ~/.ssh/kuniel -C "kuniel <machine>"
+  MANUAL  Add ~/.ssh/kuniel.pub to your GitHub account (Settings > SSH and GPG keys).
   then either
           Run the repository's "Grant SSH access" workflow (Actions tab).
           It uses the deploy key, so no console is needed. Add it to an
           existing repository with 'serv-kun ssh keys workflow'.
   or
   MANUAL  Log in at the provider's web console (Hetzner: Servers > Console)
-          and run:  sudo serv-kun ssh keys add --user <you> --github <name>
+          and run:  sudo serv-kun ssh keys add --user <you> --github <name> --name kuniel
   then
   MANUAL  Log in from the new machine, and remove the lost one's key:
           sudo serv-kun ssh keys remove --user <you>`,
 	Example: `  sudo serv-kun ssh keys --user deploy
-  sudo serv-kun ssh keys add --user deploy --github lahat-m
-  sudo serv-kun ssh keys add --user deploy --key "ssh-ed25519 AAAA... laptop"
+  sudo serv-kun ssh keys add --user deploy --github lahat-m --name kuniel
+  sudo serv-kun ssh keys add --user deploy --key "$(cat ~/.ssh/kuniel.pub)"   # the line, pasted
   sudo serv-kun ssh keys remove --user deploy
   serv-kun ssh keys workflow --dir ~/code/kuniel`,
 	Args: cobra.NoArgs,
@@ -106,7 +108,9 @@ func init() {
 	sshKeysAddCmd.Flags().String("github", "", "add every public key on this GitHub account")
 	sshKeysAddCmd.Flags().StringArray("key", nil, "a public key line to add (repeatable)")
 	sshKeysRemoveCmd.Flags().BoolP("yes", "y", false, "don't ask before removing the keys named")
+	sshKeysAddCmd.Flags().String("name", "", "the server's name, for the key file (~/.ssh/<name>) and ssh alias on the new machine (default: this host's name)")
 	sshKeysWorkflowCmd.Flags().String("dir", ".", "the repository to write it into")
+	sshKeysWorkflowCmd.Flags().String("name", "", "the server's name, for the key file (~/.ssh/<name>) and ssh alias (default: the repository's directory name)")
 	sshKeysCmd.AddCommand(sshKeysAddCmd, sshKeysRemoveCmd, sshKeysWorkflowCmd)
 }
 
@@ -242,6 +246,10 @@ func runSSHKeysAdd(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	name, err := keyName(cmd)
+	if err != nil {
+		return err
+	}
 	ghUser, _ := cmd.Flags().GetString("github")
 	lines, _ := cmd.Flags().GetStringArray("key")
 	if ghUser == "" && len(lines) == 0 {
@@ -294,11 +302,68 @@ func runSSHKeysAdd(cmd *cobra.Command, _ []string) error {
 
 	checkLoginPath(acct)
 
-	fmt.Println("\nNext — MANUAL, from the new machine:")
-	fmt.Printf("  ssh %s@<this server's IP>      (the IP, not a domain proxied through Cloudflare)\n", acct.name)
-	fmt.Println("Then remove the lost machine's key:")
-	fmt.Printf("  sudo serv-kun ssh keys remove --user %s\n", acct.name)
+	printClientSetup(acct.name, name)
 	return nil
+}
+
+// keyName is the server's name as the new machine knows it: the key file
+// ~/.ssh/<name> and the ssh alias. --name, or this host's own name.
+func keyName(cmd *cobra.Command) (string, error) {
+	name, _ := cmd.Flags().GetString("name")
+	if name == "" {
+		host, err := os.Hostname()
+		if err != nil {
+			return "", errors.New("pass --name with the server's name, e.g. --name kuniel")
+		}
+		name, _, _ = strings.Cut(host, ".")
+	}
+	return name, scaffold.CheckServerName(name)
+}
+
+// printClientSetup prints what to do on the new machine — the part serv-kun,
+// running on the server, can't do.
+func printClientSetup(account, name string) {
+	ip := publicIPv4()
+	host := ip
+	if host == "" {
+		host = "<this server's IP>"
+	}
+	fmt.Printf("\nNext — MANUAL, on the new machine. Add to ~/.ssh/config:\n\n")
+	fmt.Printf("    Host %s\n        HostName %s\n        User %s\n        IdentityFile ~/.ssh/%s\n        IdentitiesOnly yes\n\n",
+		name, host, account, name)
+	if ip == "" {
+		fmt.Println("  (HostName: the server's IP, not a domain proxied through Cloudflare, which passes web traffic only)")
+	}
+	fmt.Printf("  then log in:  ssh %s\n", name)
+	fmt.Printf("  The key is ~/.ssh/%s — if it isn't there yet:  ssh-keygen -t ed25519 -f ~/.ssh/%s -C \"%s <machine>\"\n",
+		name, name, name)
+	fmt.Println("\nThen — MANUAL, once logged in — remove the lost machine's key:")
+	fmt.Printf("  sudo serv-kun ssh keys remove --user %s\n", account)
+}
+
+// publicIPv4 is this host's public IPv4 address, when one of its interfaces
+// carries it (as on Hetzner Cloud), or "".
+func publicIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		ipnet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := ipnet.IP.To4()
+		if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() {
+			continue
+		}
+		// 100.64.0.0/10, carrier-grade NAT: not reachable from outside.
+		if ip[0] == 100 && ip[1]&0xc0 == 64 {
+			continue
+		}
+		return ip.String()
+	}
+	return ""
 }
 
 func fetchGitHubKeys(name string) ([]sshkeys.Key, error) {
@@ -329,7 +394,7 @@ func fetchGitHubKeys(name string) ([]sshkeys.Key, error) {
 	}
 	if len(keys) == 0 {
 		return nil, fmt.Errorf("the GitHub account %q has no public SSH keys — MANUAL: add the new machine's "+
-			".pub under Settings > SSH and GPG keys, or pass it with --key", name)
+			"~/.ssh/<server>.pub under Settings > SSH and GPG keys, or pass its line with --key", name)
 	}
 	// GitHub serves the keys bare. A comment says where each came from, so a
 	// later list doesn't show a row of unnamed keys.
@@ -489,9 +554,21 @@ func runSSHKeysWorkflow(cmd *cobra.Command, _ []string) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("%s is not a git repository's top directory — pass the repository with --dir", dir)
 	}
+	name, _ := cmd.Flags().GetString("name")
+	if name == "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		name = filepath.Base(abs)
+	}
+	workflow, err := scaffold.SSHAccessWorkflowFor(name)
+	if err != nil {
+		return fmt.Errorf("%w — pass --name", err)
+	}
 	path := filepath.Join(dir, scaffold.SSHAccessWorkflowPath)
 	if existing, err := os.ReadFile(path); err == nil {
-		if string(existing) == scaffold.SSHAccessWorkflow {
+		if string(existing) == workflow {
 			fmt.Printf("%s is already up to date.\n", path)
 			return nil
 		}
@@ -504,10 +581,10 @@ func runSSHKeysWorkflow(cmd *cobra.Command, _ []string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(path, []byte(scaffold.SSHAccessWorkflow), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(workflow), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("✓ Wrote %s\n\n", path)
+	fmt.Printf("✓ Wrote %s, for the server %q (key ~/.ssh/%s, alias 'ssh %s')\n\n", path, name, name, name)
 	fmt.Println("MANUAL, to have it ready before you need it:")
 	fmt.Printf("  1. Commit and push it:  git -C %s add %s && git -C %s commit -m \"Add SSH access workflow\" && git -C %s push\n",
 		dir, scaffold.SSHAccessWorkflowPath, dir, dir)

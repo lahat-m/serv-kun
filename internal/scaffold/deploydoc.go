@@ -90,16 +90,20 @@ nothing else; every other ` + "`sudo`" + ` still asks for a password.
 ` + "`.github/workflows/ssh-access.yml`" + ` gets a new machine in without the
 provider's console, using the same secrets as the deploy:
 
-1. **MANUAL:** on the new machine, ` + "`ssh-keygen -t ed25519`" + `, and add the
-   ` + "`.pub`" + ` to your GitHub account (Settings → SSH and GPG keys).
+1. **MANUAL:** on the new machine, make a key named after this server, and add
+   ` + "`~/.ssh/{{.AppName}}.pub`" + ` to your GitHub account (Settings → SSH and GPG keys):
+   ` + "```" + `
+   ssh-keygen -t ed25519 -f ~/.ssh/{{.AppName}} -C "{{.AppName}} <machine name>"
+   ` + "```" + `
 2. **MANUAL:** Actions → **Grant SSH access** → Run workflow, with your GitHub
    username.
-3. **MANUAL:** log in from the new machine, and remove the lost one's key with
+3. **MANUAL:** add the alias the job prints to ` + "`~/.ssh/config`" + `, log in with
+   ` + "`ssh {{.AppName}}`" + `, and remove the lost machine's key with
    ` + "`sudo serv-kun ssh keys remove`" + `. It shows when each key last logged
    in. Keep the deploy key.
 
 If the deploy key no longer works either, log in at the provider's web console
-and run ` + "`sudo serv-kun ssh keys add --user <you> --github <username>`" + `.
+and run ` + "`sudo serv-kun ssh keys add --user <you> --github <username> --name {{.AppName}}`" + `.
 
 ## 5. Day-to-day operations
 

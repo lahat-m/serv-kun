@@ -1,25 +1,37 @@
 package scaffold
 
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
 // SSHAccessWorkflowPath is where the recovery workflow lives in a repository.
 const SSHAccessWorkflowPath = ".github/workflows/ssh-access.yml"
 
-// SSHAccessWorkflow lets a new machine back into the server with no console:
+// sshAccessWorkflow lets a new machine back into the server with no console:
 // it reaches the server with the deploy key this repository already holds and
 // runs `serv-kun ssh keys add` there. A lost workstation then costs a click in
 // the Actions tab instead of a session in the provider's web console.
 //
 // Inputs go through env, never into the script text: ${{ inputs.x }} pasted
 // into a run: block is shell injection for anyone who can start the workflow.
-const SSHAccessWorkflow = `name: Grant SSH access
+//
+// __NAME__ is the server's name, which names the key file on the new machine
+// (~/.ssh/<name>) and its ~/.ssh/config alias. It is substituted by
+// SSHAccessWorkflowFor rather than text/template, whose {{ }} would collide
+// with the workflow's own ${{ }} expressions.
+const sshAccessWorkflow = `name: Grant SSH access
 
 # Lets a new machine log in to the server, without the provider's web console.
 # Run it by hand: Actions > Grant SSH access > Run workflow.
 #
 # MANUAL, before running it:
-#   1. On the new machine:  ssh-keygen -t ed25519 -C "<machine name>"
-#   2. Either add ~/.ssh/id_ed25519.pub to your GitHub account (Settings >
+#   1. On the new machine:  ssh-keygen -t ed25519 -f ~/.ssh/__NAME__ -C "__NAME__ <machine name>"
+#   2. Either add ~/.ssh/__NAME__.pub to your GitHub account (Settings >
 #      SSH and GPG keys) and give your GitHub username below, or paste the
-#      .pub file's single line as public_key. Never the file without .pub.
+#      .pub file's single line as public_key. Never ~/.ssh/__NAME__ itself:
+#      that is the private key.
 #
 # It connects with the same secrets as the deploy workflow, so it only works
 # while that deploy key is still authorized on the server, and the server
@@ -29,8 +41,9 @@ const SSHAccessWorkflow = `name: Grant SSH access
 # key with this. They could already change what the deploy runs on the
 # server, so it widens little, but it is worth knowing.
 #
-# MANUAL, afterwards: log in from the new machine, then remove the lost
-# machine's key with 'sudo serv-kun ssh keys remove'. It shows when each key
+# MANUAL, afterwards: add the alias the job prints to ~/.ssh/config on the
+# new machine, log in with 'ssh __NAME__', then remove the lost machine's key
+# with 'sudo serv-kun ssh keys remove'. It shows when each key
 # last logged in, which is how to tell the lost one from this deploy key.
 
 on:
@@ -40,7 +53,7 @@ on:
         description: "GitHub username whose public keys (github.com/<name>.keys) to add"
         required: false
       public_key:
-        description: "Or one public key line: ssh-ed25519 AAAA... comment"
+        description: "Or the one line in ~/.ssh/__NAME__.pub"
         required: false
       server_user:
         description: "Server account to add them to (empty: the deploy user)"
@@ -112,5 +125,23 @@ jobs:
               echo "  curl -fsSL https://raw.githubusercontent.com/lahat-m/serv-kun/main/install.sh | sudo bash"
               exit 1
             fi
-            sudo -n serv-kun ssh keys add "$@"
+            sudo -n serv-kun ssh keys add --name __NAME__ "$@"
 `
+
+var serverName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
+
+// CheckServerName validates a name used for a key file and an ssh alias.
+func CheckServerName(name string) error {
+	if !serverName.MatchString(name) {
+		return fmt.Errorf("%q can't name a key file and ssh alias — use letters, digits, '.', '_' or '-', e.g. kuniel", name)
+	}
+	return nil
+}
+
+// SSHAccessWorkflowFor renders the workflow for the server called name.
+func SSHAccessWorkflowFor(name string) (string, error) {
+	if err := CheckServerName(name); err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(sshAccessWorkflow, "__NAME__", name), nil
+}

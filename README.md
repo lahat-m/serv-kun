@@ -676,8 +676,8 @@ address of the attacker's choosing.
 
 ```bash
 sudo serv-kun ssh keys --user deploy                       # each key, with its last login and from where
-sudo serv-kun ssh keys add --user deploy --github lahat-m  # every key on that GitHub account
-sudo serv-kun ssh keys add --user deploy --key "ssh-ed25519 AAAA... laptop"
+sudo serv-kun ssh keys add --user deploy --github lahat-m --name kuniel  # every key on that GitHub account
+sudo serv-kun ssh keys add --user deploy --key "ssh-ed25519 AAAA... kuniel laptop"
 sudo serv-kun ssh keys remove --user deploy                # pick from the list
 ```
 
@@ -685,21 +685,26 @@ Once `ssh harden` has run, a server accepts only keys. If the one machine
 holding the key is lost, nothing can log in over SSH. These are the ways
 back, with the steps serv-kun can't do for you marked **MANUAL**.
 
-**MANUAL, on the new machine, in every case:**
+**MANUAL, on the new machine, in every case.** Name the key after the server
+it opens, as in [step 1](#1-generate-an-ssh-key). The examples use `kuniel`:
 
 ```bash
-ssh-keygen -t ed25519 -C "new-workstation"
-cat ~/.ssh/id_ed25519.pub
+ssh-keygen -t ed25519 -f ~/.ssh/kuniel -C "kuniel new-workstation"
+cat ~/.ssh/kuniel.pub
 ```
 
 Add that `.pub` line to your GitHub account (**Settings → SSH and GPG
 keys**). This makes it fetchable at `https://github.com/<you>.keys`, which
-is what the steps below use.
+is what the steps below use. `add` then prints the `~/.ssh/config` alias for
+`--name`: `Host kuniel`, the server's IP, your user, `IdentityFile
+~/.ssh/kuniel` and `IdentitiesOnly yes`. That makes `ssh kuniel` work.
 
 **Route A: the "Grant SSH access" workflow (no console).** `springboot init`
 generates `.github/workflows/ssh-access.yml`. For a project created before
 that, run `serv-kun ssh keys workflow --dir <repo>` on your workstation, then
-commit and push it. Set this up *before* you need it. When a machine is lost:
+commit and push it. `--name` sets the server name used for the key file and
+alias; it defaults to the repository's directory name, and `springboot init`
+uses the app name. Set this up *before* you need it. When a machine is lost:
 
 1. **MANUAL:** in the repository, open **Actions → Grant SSH access → Run
    workflow** and give your GitHub username. You can paste a `.pub` line
@@ -721,14 +726,16 @@ deploy runs on the server, so it widens access little, but know that it does.
 2. Run one short line. The console makes pasting a whole key unreliable,
    which is why this fetches it instead:
    ```bash
-   sudo serv-kun ssh keys add --user <you> --github <your GitHub username>
+   sudo serv-kun ssh keys add --user <you> --github <your GitHub username> --name kuniel
    ```
+   Without `--name`, the server's hostname is used for the alias it prints.
 
 **Then, either way:**
 
-1. **MANUAL:** log in from the new machine with `ssh <you>@<server IP>`. Use
-   the IP, not a domain proxied through Cloudflare, which only passes web
-   traffic.
+1. **MANUAL:** add the printed alias to `~/.ssh/config` on the new machine
+   and log in with `ssh kuniel`. If serv-kun couldn't see the server's public
+   IP, fill in `HostName` yourself. Use the IP, not a domain proxied through
+   Cloudflare, which only passes web traffic.
 2. **MANUAL:** remove the lost machine's key with
    `sudo serv-kun ssh keys remove --user <you>`. The list shows when each key
    last logged in and from where. The deploy key logs in from GitHub's

@@ -39,6 +39,10 @@ func Generate(p Params) ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
+	sshAccess, err := SSHAccessWorkflowFor(p.AppName)
+	if err != nil {
+		return nil, err
+	}
 
 	files := []File{
 		{Path: ComposeFile, Content: compose},
@@ -46,7 +50,7 @@ func Generate(p Params) ([]File, error) {
 		{Path: "nginx/conf.d/hardening.conf", Content: HardeningConf},
 		{Path: "scripts/backup-postgres.sh", Content: BackupScript, Exec: true},
 		{Path: ".github/workflows/deploy.yml", Content: renderDeployWorkflow(p)},
-		{Path: SSHAccessWorkflowPath, Content: SSHAccessWorkflow},
+		{Path: SSHAccessWorkflowPath, Content: sshAccess},
 		{Path: "DEPLOY.md", Content: deployDoc},
 	}
 	if p.ImageBuild == BuildGeneratedDockerfile {
