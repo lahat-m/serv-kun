@@ -154,5 +154,9 @@ func RunsServer(entrypoint, cmd []string) bool {
 	if len(entrypoint) > 0 && !strings.HasSuffix(entrypoint[0], "docker-entrypoint.sh") {
 		return false
 	}
-	return isPostgres(cmd)
+	// The image's entrypoint runs the server for a command that starts with a
+	// flag, too ("if first arg looks like a flag, assume we want to run
+	// postgres server"), and `command: -c shared_buffers=1GB` is the usual
+	// way to tune it in compose.
+	return isPostgres(cmd) || (len(cmd) > 0 && strings.HasPrefix(cmd[0], "-"))
 }

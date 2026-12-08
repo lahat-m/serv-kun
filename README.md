@@ -1109,6 +1109,13 @@ If a step fails, the stack is put back on the old version. The old data
 files are never written to: going back later is a matter of the old image
 tag. The command prints how to reclaim their space once you're satisfied.
 
+While it runs, `springboot deploy`, `update`, `setup` and `clean` on the same
+stack wait for it to finish, so a deploy from CI can't start the database
+under it. A lost SSH session or Ctrl-C doesn't stop it halfway: it finishes,
+or rolls back. If it is killed outright, its temporary PostgreSQL container
+keeps running, and those commands refuse to start the stack until it is
+stopped. Running `postgres-upgrade` again stops it first.
+
 Commit the same image change in the repository, or the next pull of the
 compose file reverts it. If the compose file already names the new version,
 for example because you pulled that change first, run it without `--to`.
@@ -1119,7 +1126,15 @@ volume.
 What it does not do:
 
 - **A cluster with other databases or roles** is refused rather than
-  half-migrated. Only `POSTGRES_DB`, owned by `POSTGRES_USER`, is moved.
+  half-migrated. Only `POSTGRES_DB`, owned by `POSTGRES_USER`, is moved, so
+  tables someone put in the `postgres` database are refused too.
+- **Settings made with `ALTER DATABASE` or `ALTER ROLE ... SET`** are not in
+  a dump of one database. The command lists them, before and after, to set
+  again by hand.
+- **`PGDATA` set in the compose file** is where the new version will look,
+  so it must name a directory of its own (for example
+  `/var/lib/postgresql/19/docker`). The command says so if it still names
+  the old one.
 - **The layout before 18**, with the volume mounted at
   `/var/lib/postgresql/data`, can't hold two versions in one place. Change
   the mount to `/var/lib/postgresql` (same volume) in the same edit, and the

@@ -142,6 +142,10 @@ func TestRunsServer(t *testing.T) {
 		{[]string{"postgres"}, nil, true},
 		{[]string{"/bin/sh", "/scripts/backup-postgres.sh"}, nil, false}, // the scaffold's backup service
 		{[]string{"docker-entrypoint.sh"}, []string{"sleep", "3600"}, false},
+		// compose `command: -c shared_buffers=1GB`: the entrypoint puts
+		// postgres in front of a command that starts with a flag.
+		{[]string{"docker-entrypoint.sh"}, []string{"-c", "shared_buffers=1GB"}, true},
+		{[]string{"docker-entrypoint.sh"}, []string{"--max_connections=200"}, true},
 		{[]string{"/bin/sh", "-c"}, []string{"postgres"}, false},
 	}
 	for _, c := range cases {

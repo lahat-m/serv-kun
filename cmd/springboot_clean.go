@@ -147,6 +147,11 @@ func runSpringbootClean(cmd *cobra.Command, _ []string) error {
 	printBanner("springboot clean")
 
 	proj := projectFromFlags(cmd)
+	unlock, err := lockStack(proj, "springboot clean")
+	defer unlock()
+	if err != nil {
+		return err
+	}
 	warnProjectNameCollision(proj)
 
 	// Read the volumes out of the compose file rather than naming them in a
@@ -370,7 +375,7 @@ func executeCleanPlan(plan cleanPlan, proj compose.Project) error {
 // list: every later step runs against that same file, so failing here reports
 // the problem while nothing has been deleted yet.
 func projectVolumes(proj compose.Project) ([]composeVolume, error) {
-	out, err := proj.Output("config", "--format", "json")
+	out, err := proj.Stdout("config", "--format", "json")
 	if err != nil {
 		return nil, fmt.Errorf("could not read the volumes from %s: %w\n%s", proj.File, err, out)
 	}

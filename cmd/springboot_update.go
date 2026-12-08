@@ -59,6 +59,11 @@ func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
 		printBanner("springboot update --schedule")
 		return scheduleStackUpdates(proj)
 	}
+	unlock, err := lockStack(proj, "springboot update")
+	defer unlock()
+	if err != nil {
+		return err
+	}
 
 	printBanner("springboot update")
 	warnProjectNameCollision(proj)
@@ -182,7 +187,7 @@ func (c stackConfig) pullable(skip string) []string {
 // composeConfig reads the fully resolved compose config, env file applied.
 func composeConfig(proj compose.Project) (stackConfig, error) {
 	var cfg stackConfig
-	out, err := proj.Output("config", "--format", "json")
+	out, err := proj.Stdout("config", "--format", "json")
 	if err != nil {
 		return cfg, fmt.Errorf("docker compose config: %w\n%s", err, out)
 	}

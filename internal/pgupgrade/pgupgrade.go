@@ -237,12 +237,22 @@ type Cluster struct {
 	Major string
 }
 
-// ParseClusters reads "<dir> <PG_VERSION contents>" lines.
+// asideMarker is in the name of every directory an upgrade moved aside.
+const asideMarker = ".serv-kun-"
+
+// AsideDir is where an upgrade moves a cluster that was in its way.
+func AsideDir(pgdata, stamp string) string {
+	return pgdata + asideMarker + stamp
+}
+
+// ParseClusters reads "<dir> <PG_VERSION contents>" lines. Clusters an
+// earlier upgrade moved aside are left out: none is ever the data to
+// migrate, and one of an older version would make the real one ambiguous.
 func ParseClusters(out string) []Cluster {
 	var cs []Cluster
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		dir, major, ok := strings.Cut(strings.TrimSpace(line), " ")
-		if !ok || dir == "" || major == "" {
+		if !ok || dir == "" || major == "" || strings.Contains(path.Base(dir), asideMarker) {
 			continue
 		}
 		cs = append(cs, Cluster{Dir: dir, Major: strings.TrimSpace(major)})

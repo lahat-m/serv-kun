@@ -61,6 +61,11 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 	if _, err := os.Stat(composePath); err != nil {
 		return fmt.Errorf("%s not found — run this from the project directory, or pass --dir", composePath)
 	}
+	unlock, err := lockStack(proj, "springboot setup")
+	defer unlock()
+	if err != nil {
+		return err
+	}
 
 	// Said before anything is asked or written: if this stack shares a project
 	// name with another compose file here, that is the first thing to fix, and

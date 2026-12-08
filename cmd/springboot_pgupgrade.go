@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"sort"
@@ -113,8 +114,17 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	unlock, err := lockStack(proj, "springboot postgres-upgrade")
+	defer unlock()
+	if err != nil {
+		return err
+	}
+
 	cfg, err := composeConfig(proj)
 	if err != nil {
+		return err
+	}
+	if err := stopLeftoverUpgrade(cfg.Name); err != nil {
 		return err
 	}
 	svc, err := pickDatabaseService(cfg, svcFlag)
@@ -160,7 +170,13 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 	if err := runDocker("pull", target.image); err != nil {
 		return fmt.Errorf("pull %s: %w — check the tag exists", target.image, err)
 	}
-	if target.pgdata = imageEnv(target.image, "PGDATA"); target.pgdata == "" {
+	// PGDATA set on the service overrides the image's, in the container
+	// compose will start — so it is where the new cluster has to be.
+	pgdataFromCompose := envOr(spec, "PGDATA", "")
+	if target.pgdata = pgdataFromCompose; target.pgdata == "" {
+		target.pgdata = imageEnv(target.image, "PGDATA")
+	}
+	if target.pgdata == "" {
 		return fmt.Errorf("%s sets no PGDATA, so where it keeps its data is unknown", target.image)
 	}
 	var ok bool
@@ -182,6 +198,12 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 			source.major, target.major)
 	}
 	if pgupgrade.SameDir(source.dataMount, source.dataRel, target.dataMount, target.dataRel) {
+		if pgdataFromCompose != "" {
+			return fmt.Errorf("the compose file sets PGDATA=%s on %s, so PostgreSQL %s would use the directory %s's data is in. "+
+				"Point PGDATA at a directory of its own for the new version — %s/%s/docker, say, which is where the "+
+				"image puts it when PGDATA isn't set — and run this again; the old data stays where it is",
+				pgdataFromCompose, svc, target.major, source.major, pgguard.DataRoot, target.major)
+		}
 		return fmt.Errorf("PostgreSQL %s and %s would use the same directory (%s on %s), so the new version can't be set up "+
 			"beside the old one. This is the layout of images before 18, with the volume mounted at %s/data. "+
 			"Mount the volume at %s instead (the layout 18 and later use), and run this again",
@@ -211,9 +233,9 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 		fmt.Printf("  - %s: %s → %s\n", proj.File, plannedRef, target.image)
 	}
 	if occupied {
-		fmt.Printf("  - %s already holds a PostgreSQL %s cluster — it is moved aside to %s.serv-kun-%s, not deleted\n"+
+		fmt.Printf("  - %s already holds a PostgreSQL %s cluster — it is moved aside to %s, not deleted\n"+
 			"    (anything written to it is not migrated: the data comes from %s)\n",
-			target.pgdata, target.major, target.pgdata, stamp, source.pgdata)
+			target.pgdata, target.major, pgupgrade.AsideDir(target.pgdata, stamp), source.pgdata)
 	}
 	fmt.Println("\nThe old data files are left as they are. The site is down until the stack is back.")
 	if !yes {
@@ -249,6 +271,7 @@ type pgUpgrade struct {
 	oldCompose     []byte
 	newCompose     []byte
 	occupied       bool
+	settings       []string // ALTER DATABASE/ROLE ... SET, not carried over
 	wasRunning     []string
 	pinnedSource   string
 	before         pgupgrade.Counts
@@ -260,7 +283,8 @@ type pgUpgrade struct {
 }
 
 func (u *pgUpgrade) run() error {
-	out, _ := u.proj.Output("ps", "--status", "running", "--services")
+	defer holdSignals()()
+	out, _ := u.proj.Stdout("ps", "--status", "running", "--services")
 	u.wasRunning = strings.Fields(out)
 
 	fmt.Println("\nStopping the stack...")
@@ -273,7 +297,7 @@ func (u *pgUpgrade) run() error {
 	}
 
 	if u.occupied {
-		u.movedAside = u.target.pgdata + ".serv-kun-" + u.stamp
+		u.movedAside = pgupgrade.AsideDir(u.target.pgdata, u.stamp)
 		fmt.Printf("\nMoving the existing %s aside to %s...\n", u.target.pgdata, u.movedAside)
 		if err := runInImage(u.target.image, u.target.mounts, `mv "$1" "$2"`, u.target.pgdata, u.movedAside); err != nil {
 			u.movedAside = ""
@@ -308,6 +332,45 @@ func (u *pgUpgrade) run() error {
 	return nil
 }
 
+// holdSignals keeps a dropped SSH session (SIGHUP), a Ctrl-C or a broken
+// output pipe from ending the process while the stack is down: killed
+// between steps, nothing would roll back or bring the stack up again. A
+// docker command the signal reaches still dies, and its step then fails and
+// rolls back like any other. Call the returned function to stop holding.
+func holdSignals() func() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case s := <-ch:
+				if s != syscall.SIGPIPE {
+					fmt.Printf("\n! %s — the upgrade finishes or rolls back first; stopping halfway would leave the site down\n", s)
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}
+
+// stopLeftoverUpgrade stops the containers an interrupted upgrade of project
+// left running, gently: they are PostgreSQL servers on the stack's data.
+func stopLeftoverUpgrade(project string) error {
+	for _, name := range pgUpgradeContainers(project) {
+		fmt.Printf("Stopping %s, left running by an upgrade that was interrupted...\n", name)
+		if err := exec.Command("docker", "stop", "-t", "120", name).Run(); err != nil {
+			return fmt.Errorf("stop %s: %w — stop it yourself before going on", name, err)
+		}
+	}
+	return nil
+}
+
 // dump starts the old version on its data, checks the cluster is one this can
 // migrate whole, and dumps it.
 func (u *pgUpgrade) dump() error {
@@ -321,7 +384,8 @@ func (u *pgUpgrade) dump() error {
 
 	name := "serv-kun-pgupgrade-" + u.project
 	_ = exec.Command("docker", "rm", "-f", name).Run()
-	args := []string{"run", "-d", "--name", name, "--network", "none", "--label", "serv-kun=postgres-upgrade",
+	args := []string{"run", "-d", "--name", name, "--network", "none",
+		"--label", pgUpgradeLabel, "--label", pgUpgradeProjectLabel + "=" + u.project,
 		"-e", "PGDATA=" + u.source.pgdata}
 	for _, m := range u.source.mounts {
 		args = append(args, "-v", m.Arg())
@@ -391,6 +455,34 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 			"the compose file names; move the rest by hand, or drop them, and run this again", u.db, u.user, strings.ReplaceAll(out, "\n", ", "))
 	}
 
+	// The postgres database is there in every cluster and is not migrated —
+	// fine while it is empty, as it is unless someone put tables in it.
+	if u.db != "postgres" {
+		out, err := psql(container, u.user, "postgres", userRelationsQuery)
+		if err != nil {
+			return fmt.Errorf("inspect the postgres database: %w", err)
+		}
+		if out != "" {
+			return fmt.Errorf("the postgres database holds tables of its own (%s), and this migrates only %s. "+
+				"Move them into %s, or drop them, and run this again", strings.ReplaceAll(out, "\n", ", "), u.db, u.db)
+		}
+	}
+
+	// ALTER DATABASE/ROLE ... SET lives outside any one database, so a dump
+	// of one doesn't carry it. Rare, and quoting each kind of setting back
+	// correctly is its own project — say what they were instead.
+	out, err = psql(container, u.user, u.db, dbRoleSettingsQuery)
+	if err != nil {
+		return fmt.Errorf("read database and role settings: %w", err)
+	}
+	if out != "" {
+		u.settings = strings.Split(out, "\n")
+		fmt.Println("! Settings made with ALTER DATABASE or ALTER ROLE ... SET are not carried over; set them again on the new version:")
+		for _, s := range u.settings {
+			fmt.Printf("    %s\n", s)
+		}
+	}
+
 	out, err = psql(container, u.user, u.db, "SELECT pg_database_size(current_database())")
 	if err != nil {
 		return fmt.Errorf("database size: %w", err)
@@ -405,6 +497,18 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 	}
 	return nil
 }
+
+// userRelationsQuery lists tables, views and sequences someone created, as
+// opposed to the system's and those an extension brought.
+const userRelationsQuery = `SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+ORDER BY 1 LIMIT 10`
+
+// dbRoleSettingsQuery lists ALTER DATABASE / ALTER ROLE ... SET settings.
+const dbRoleSettingsQuery = `SELECT coalesce('role ' || r.rolname, 'every role') || ' in ' || coalesce('database ' || d.datname, 'every database') ||
+': ' || array_to_string(s.setconfig, ', ')
+FROM pg_db_role_setting s LEFT JOIN pg_roles r ON r.oid = s.setrole LEFT JOIN pg_database d ON d.oid = s.setdatabase ORDER BY 1`
 
 // spacePaths are the filesystems the dump and the new cluster land on.
 func (u *pgUpgrade) spacePaths() []string {
@@ -448,7 +552,8 @@ func (u *pgUpgrade) build() error {
 
 	name := "serv-kun-pgupgrade-new-" + u.project
 	_ = exec.Command("docker", "rm", "-f", "-v", name).Run()
-	args := []string{"run", "-d", "--name", name, "--network", "none", "--label", "serv-kun=postgres-upgrade",
+	args := []string{"run", "-d", "--name", name, "--network", "none",
+		"--label", pgUpgradeLabel, "--label", pgUpgradeProjectLabel + "=" + u.project,
 		"--env-file", envFile.Name()}
 	for _, m := range u.target.mounts {
 		if m == u.target.dataMount {
@@ -661,6 +766,13 @@ func (u *pgUpgrade) summary() {
 		fmt.Printf("  Cluster moved aside:    %s\n", u.movedAside)
 	}
 	fmt.Println()
+	if len(u.settings) > 0 {
+		fmt.Println("Not carried over — set again with ALTER DATABASE / ALTER ROLE ... SET:")
+		for _, s := range u.settings {
+			fmt.Printf("  %s\n", s)
+		}
+		fmt.Println()
+	}
 	if u.composeWritten {
 		fmt.Printf("Commit the same change to %s in the repository (%s → %s on every postgres image),\n",
 			u.proj.File, u.fromRef, u.target.image)
@@ -765,8 +877,12 @@ func listClusters(cs []pgupgrade.Cluster) string {
 	return " — found: " + strings.Join(parts, ", ")
 }
 
-// scanClusters lists every PostgreSQL data directory on mounts, by the
-// PG_VERSION file each one has. image is any image with a shell and find.
+// scanClusters lists every PostgreSQL data directory on mounts. image is any
+// image with a shell and find.
+//
+// A data directory is one with global/pg_control, not merely one with a
+// PG_VERSION file: every database's directory under base/ has one of those
+// too, and a pre-18 cluster at the root of a volume then reads as five.
 func scanClusters(image string, mounts []pgupgrade.Mount) ([]pgupgrade.Cluster, error) {
 	var targets []string
 	var present []pgupgrade.Mount
@@ -782,7 +898,8 @@ func scanClusters(image string, mounts []pgupgrade.Mount) ([]pgupgrade.Cluster, 
 	if len(present) == 0 {
 		return nil, nil
 	}
-	script := `for t in "$@"; do find "$t" -maxdepth 4 -name PG_VERSION 2>/dev/null; done | while read -r f; do echo "$(dirname "$f") $(cat "$f")"; done`
+	script := `for t in "$@"; do find "$t" -maxdepth 5 -path '*/global/pg_control' 2>/dev/null; done |
+while read -r f; do d=$(dirname "$(dirname "$f")"); [ -f "$d/PG_VERSION" ] && echo "$d $(cat "$d/PG_VERSION")"; done; true`
 	out, err := outputInImage(image, present, script, targets...)
 	if err != nil {
 		return nil, fmt.Errorf("look for data on the volumes: %w", err)

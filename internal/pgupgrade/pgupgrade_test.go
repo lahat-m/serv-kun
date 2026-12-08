@@ -153,7 +153,10 @@ volumes:
 }
 
 func TestParseClustersAndOlder(t *testing.T) {
-	got := ParseClusters("/var/lib/postgresql/19/docker 19\n/var/lib/postgresql/18/docker 18\n\nbogus\n")
+	got := ParseClusters("/var/lib/postgresql/19/docker 19\n/var/lib/postgresql/18/docker 18\n\nbogus\n" +
+		// An empty 18 cluster a first upgrade moved out of its way: never
+		// a source, and listing it would make the real 18 ambiguous.
+		AsideDir("/var/lib/postgresql/18/docker", "20261208-101500") + " 18\n")
 	want := []Cluster{{"/var/lib/postgresql/18/docker", "18"}, {"/var/lib/postgresql/19/docker", "19"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseClusters = %v", got)

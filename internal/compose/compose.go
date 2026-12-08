@@ -45,10 +45,27 @@ func (p Project) Run(args ...string) error {
 	return cmd.Run()
 }
 
-// Output runs a compose command and returns its combined, trimmed output.
+// Output runs a compose command and returns its combined, trimmed output —
+// for showing to a person, or for picking an error message out of. Never
+// parse it: compose writes warnings to stderr ("the attribute `version` is
+// obsolete" on every command, for any compose file that still has one), and
+// they arrive mixed in. Use Stdout for anything read by code.
 func (p Project) Output(args ...string) (string, error) {
 	out, err := p.command(args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
+}
+
+// Stdout runs a compose command and returns its trimmed stdout alone. stderr
+// goes into the error when the command fails, and is dropped when it doesn't.
+func (p Project) Stdout(args ...string) (string, error) {
+	cmd := p.command(args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return strings.TrimSpace(string(out)), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // ContainerID returns the container ID for a compose service, including one
@@ -58,9 +75,12 @@ func (p Project) Output(args ...string) (string, error) {
 // case. Compose keeps one container per service unless it was scaled, so the
 // first line is normally the only line.
 func (p Project) ContainerID(service string) (string, error) {
-	out, err := p.Output("ps", "-aq", service)
+	// Stdout, not Output: with a warning on stderr, the first line of the
+	// combined output is the warning, and it was taken for the container ID
+	// — which silently disabled rollback and the postgres guard.
+	out, err := p.Stdout("ps", "-aq", service)
 	if err != nil {
-		return "", fmt.Errorf("compose ps -aq %s: %w\n%s", service, err, out)
+		return "", fmt.Errorf("compose ps -aq %s: %w", service, err)
 	}
 	id := strings.SplitN(out, "\n", 2)[0]
 	if id == "" {
@@ -69,15 +89,29 @@ func (p Project) ContainerID(service string) (string, error) {
 	return id, nil
 }
 
+// dockerStdout runs docker and returns its trimmed stdout alone, for output
+// that is parsed: the CLI prints warnings (a config file it can't read, for
+// one) on stderr, and they must not become part of an ID.
+func dockerStdout(args ...string) (string, error) {
+	cmd := exec.Command("docker", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // ImageID returns the image ID (sha256:...) a container was started from —
 // stable even after a new image is pulled and a floating tag (e.g. :latest)
 // is repointed, which is what makes rollback possible.
 func ImageID(containerID string) (string, error) {
-	out, err := exec.Command("docker", "inspect", "--format", "{{.Image}}", containerID).CombinedOutput()
+	out, err := dockerStdout("inspect", "--format", "{{.Image}}", containerID)
 	if err != nil {
-		return "", fmt.Errorf("docker inspect %s: %w\n%s", containerID, err, out)
+		return "", fmt.Errorf("docker inspect %s: %w", containerID, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
 }
 
 // LocalImageID returns the image ID that a local image reference currently
@@ -85,22 +119,22 @@ func ImageID(containerID string) (string, error) {
 // what separates "the pull brought a new build" from "the tag hasn't moved" —
 // and in the latter case there is no earlier image to roll back to.
 func LocalImageID(imageRef string) (string, error) {
-	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Id}}", imageRef).CombinedOutput()
+	out, err := dockerStdout("image", "inspect", "--format", "{{.Id}}", imageRef)
 	if err != nil {
-		return "", fmt.Errorf("docker image inspect %s: %w\n%s", imageRef, err, out)
+		return "", fmt.Errorf("docker image inspect %s: %w", imageRef, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
 }
 
 // UserSpec returns an image's configured USER verbatim: "" for an image that
 // runs as root, or whatever the Dockerfile set ("1001", "appuser",
 // "appuser:appgroup").
 func UserSpec(imageRef string) (string, error) {
-	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Config.User}}", imageRef).CombinedOutput()
+	out, err := dockerStdout("image", "inspect", "--format", "{{.Config.User}}", imageRef)
 	if err != nil {
-		return "", fmt.Errorf("docker image inspect %s: %w\n%s", imageRef, err, out)
+		return "", fmt.Errorf("docker image inspect %s: %w", imageRef, err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return out, nil
 }
 
 // ImageUserIDs reports the numeric uid/gid a container started from imageRef
@@ -200,9 +234,9 @@ func Tag(imageID, imageRef string) error {
 // ImageCreated returns when a local image was built — not when it was pulled.
 // A tag that pulls fresh and is still old has stopped being rebuilt.
 func ImageCreated(imageRef string) (time.Time, error) {
-	out, err := exec.Command("docker", "image", "inspect", "--format", "{{.Created}}", imageRef).CombinedOutput()
+	out, err := dockerStdout("image", "inspect", "--format", "{{.Created}}", imageRef)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("docker image inspect %s: %w\n%s", imageRef, err, out)
+		return time.Time{}, fmt.Errorf("docker image inspect %s: %w", imageRef, err)
 	}
-	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(out)))
+	return time.Parse(time.RFC3339Nano, out)
 }

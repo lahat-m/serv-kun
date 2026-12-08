@@ -28,6 +28,11 @@ func runSpringbootDeploy(cmd *cobra.Command, _ []string) error {
 	printBanner("springboot deploy")
 
 	proj := projectFromFlags(cmd)
+	unlock, err := lockStack(proj, "springboot deploy")
+	defer unlock()
+	if err != nil {
+		return err
+	}
 
 	// A shared project name is worth repeating on every deploy, not just at
 	// setup: the dev compose file that collides with this one is usually added

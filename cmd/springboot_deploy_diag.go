@@ -18,7 +18,7 @@ func stoppedServices(proj compose.Project, skip string) []string {
 	if err != nil {
 		return nil
 	}
-	out, err := proj.Output("ps", "--status", "running", "--services")
+	out, err := proj.Stdout("ps", "--status", "running", "--services")
 	if err != nil {
 		return nil
 	}
@@ -63,7 +63,7 @@ func printAppFailure(proj compose.Project) {
 		}
 	}
 
-	logs, err := proj.Output("logs", "--no-color", "--no-log-prefix", "app")
+	logs, err := proj.Stdout("logs", "--no-color", "--no-log-prefix", "app")
 	if err == nil {
 		if cause := startupFailure(logs); len(cause) > 0 {
 			fmt.Println("\nWhy the app stopped (most recent startup failure in its logs):")
