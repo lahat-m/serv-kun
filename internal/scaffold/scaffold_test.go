@@ -276,6 +276,11 @@ func TestSSHAccessWorkflowKeepsInputsOutOfScripts(t *testing.T) {
 		"workflow_dispatch:",
 		"envs: GH_USER,PUB_KEY,SERVER_USER",
 		"sudo -n serv-kun ssh keys add --name kuniel \"$@\"",
+		// serv-kun before 1.5.6 exits 0 on 'ssh keys --help' (it prints the
+		// ssh help), so only output unique to 'ssh keys add' tells them apart.
+		"sudo -n serv-kun ssh keys add --help 2>/dev/null | grep -q -- '--github'",
+		// The fallback for those servers checks each key with ssh-keygen.
+		"ssh-keygen -lf -",
 		"ssh-keygen -t ed25519 -f ~/.ssh/kuniel -C",
 		"~/.ssh/kuniel.pub",
 		"*PRIVATE*)",

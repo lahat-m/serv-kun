@@ -712,8 +712,12 @@ uses the app name. Set this up *before* you need it. When a machine is lost:
 2. The workflow connects with the deploy key the repository already holds and
    runs `serv-kun ssh keys add` on the server.
 
-It needs the deploy key to still be authorized on the server, serv-kun 1.5.6
-or later there, and the sudo rule from `serv-kun ci`. Anyone with write
+It needs the deploy key to still be authorized on the server; if the last
+deploy succeeded, it is. With serv-kun 1.5.6 or later there (and the sudo
+rule from `serv-kun ci`) it can add keys for any account. With an older
+serv-kun it adds them to the account the deploy logs in as, which needs no
+sudo; from there, `sudo serv-kun user` (any version) creates an account of
+your own. Anyone with write
 access to the repository can run it. They could already change what the
 deploy runs on the server, so it widens access little, but know that it does.
 

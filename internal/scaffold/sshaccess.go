@@ -34,8 +34,9 @@ const sshAccessWorkflow = `name: Grant SSH access
 #      that is the private key.
 #
 # It connects with the same secrets as the deploy workflow, so it only works
-# while that deploy key is still authorized on the server, and the server
-# needs serv-kun 1.5.6 or later plus the sudo rule from 'serv-kun ci'.
+# while that deploy key is still authorized on the server. With serv-kun 1.5.6
+# or later there (and the sudo rule from 'serv-kun ci') it can add keys for
+# any account; with an older one, only for the account it logs in as.
 #
 # Anyone who can run workflows in this repository (write access) can add a
 # key with this. They could already change what the deploy runs on the
@@ -116,16 +117,72 @@ jobs:
           envs: GH_USER,PUB_KEY,SERVER_USER
           script: |
             set -e
-            set -- --user "${SERVER_USER:-$(id -un)}"
-            [ -z "$GH_USER" ] || set -- "$@" --github "$GH_USER"
-            [ -z "$PUB_KEY" ] || set -- "$@" --key "$PUB_KEY"
-            if ! sudo -n serv-kun ssh keys --help >/dev/null 2>&1; then
-              echo "serv-kun on the server is older than 1.5.6, or 'serv-kun ci' was never run there."
-              echo "MANUAL: update it from the provider's console:"
-              echo "  curl -fsSL https://raw.githubusercontent.com/lahat-m/serv-kun/main/install.sh | sudo bash"
+            me=$(id -un)
+            target="${SERVER_USER:-$me}"
+
+            # Older serv-kun answers 'ssh keys --help' with the ssh help and
+            # exit 0, so ask for something only 1.5.6 and later print.
+            if sudo -n serv-kun ssh keys add --help 2>/dev/null | grep -q -- '--github'; then
+              set -- --user "$target"
+              [ -z "$GH_USER" ] || set -- "$@" --github "$GH_USER"
+              [ -z "$PUB_KEY" ] || set -- "$@" --key "$PUB_KEY"
+              exec sudo -n serv-kun ssh keys add --name __NAME__ "$@"
+            fi
+
+            # serv-kun here predates 'ssh keys' (1.5.6), or this account can't
+            # run it with sudo. This account can still add to its own
+            # authorized_keys: no sudo needed, every key checked by ssh-keygen.
+            if [ "$target" != "$me" ]; then
+              echo "serv-kun on this server predates 'ssh keys', so keys can only be added for $me,"
+              echo "the account this workflow logs in as. Run it again with server_user empty."
               exit 1
             fi
-            sudo -n serv-kun ssh keys add --name __NAME__ "$@"
+            echo "serv-kun on this server predates 'ssh keys' — adding to $me's own authorized_keys."
+            umask 077
+            new=$(mktemp)
+            if [ -n "$GH_USER" ]; then
+              curl -fsSL "https://github.com/$GH_USER.keys" | awk -v c="github.com/$GH_USER" 'NF == 2 { $0 = $0 " " c } NF { print }' > "$new"
+            fi
+            [ -z "$PUB_KEY" ] || printf '%s\n' "$PUB_KEY" >> "$new"
+            mkdir -p ~/.ssh
+            touch ~/.ssh/authorized_keys
+            added=0
+            present=0
+            while IFS= read -r line; do
+              fp=$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{ print $2 }')
+              if [ -z "$fp" ]; then
+                echo "skipped, not a public key: $(printf '%s' "$line" | cut -c1-30)..."
+              elif ssh-keygen -lf ~/.ssh/authorized_keys 2>/dev/null | awk '{ print $2 }' | grep -qxF "$fp"; then
+                echo "already there: $fp"
+                present=$((present + 1))
+              else
+                printf '%s\n' "$line" >> ~/.ssh/authorized_keys
+                echo "added: $fp"
+                added=$((added + 1))
+              fi
+            done < "$new"
+            rm -f "$new"
+            chmod 700 ~/.ssh
+            chmod 600 ~/.ssh/authorized_keys
+            if [ "$added" -eq 0 ] && [ "$present" -eq 0 ]; then
+              echo "No usable public key in the input — nothing added."
+              exit 1
+            fi
+            echo
+            echo "MANUAL, on the new machine — add to ~/.ssh/config, with this server's IP:"
+            echo "    Host __NAME__"
+            echo "        HostName <server IP>"
+            echo "        User $me"
+            echo "        IdentityFile ~/.ssh/__NAME__"
+            echo "        IdentitiesOnly yes"
+            echo "then: ssh __NAME__"
+            echo
+            echo "MANUAL, once logged in — update serv-kun, which needs full sudo:"
+            echo "  if you know $me's password:"
+            echo "    curl -fsSL https://raw.githubusercontent.com/lahat-m/serv-kun/main/install.sh | sudo bash"
+            echo "  if not, make an account of your own first (it asks for a password and your public key),"
+            echo "  log in as it, and run the line above there:"
+            echo "    sudo serv-kun user"
 `
 
 var serverName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)

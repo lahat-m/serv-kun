@@ -588,7 +588,8 @@ func runSSHKeysWorkflow(cmd *cobra.Command, _ []string) error {
 	fmt.Println("MANUAL, to have it ready before you need it:")
 	fmt.Printf("  1. Commit and push it:  git -C %s add %s && git -C %s commit -m \"Add SSH access workflow\" && git -C %s push\n",
 		dir, scaffold.SSHAccessWorkflowPath, dir, dir)
-	fmt.Println("  2. On the server, serv-kun 1.5.6 or later, and the sudo rule CI deploys with ('sudo serv-kun ci').")
+	fmt.Println("  2. Nothing on the server: with serv-kun older than 1.5.6 there, it adds keys to the account")
+	fmt.Println("     the deploy logs in as; with 1.5.6 or later and 'sudo serv-kun ci', to any account.")
 	fmt.Println("\nWhen a machine is lost: Actions > Grant SSH access > Run workflow, with your GitHub username.")
 	return nil
 }
