@@ -23,6 +23,7 @@ Commands:
   repo clone        Clone a GitHub repo through a read-only deploy key of its own
   ssh harden        Disable root login and password auth, with a lockout safety check
   ssh audit         Report SSH login attempts from the logs — who tried, who got in
+  ssh keys          List, add (--github) and remove login keys; get back in after losing a machine
   firewall          Default-deny inbound firewall allowing SSH, HTTP and HTTPS
   updates           Automatic nightly security updates for the host, Docker Engine included
   postgres setup    Install PostgreSQL and create a deployment role and database
@@ -95,7 +96,7 @@ func showHelp(cmd *cobra.Command, _ []string) error {
 
 func init() {
 	nginxCmd.AddCommand(nginxSetupCmd, nginxSSLCmd)
-	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd)
+	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd, sshKeysCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
 	repoCmd.AddCommand(repoCloneCmd)
 	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)

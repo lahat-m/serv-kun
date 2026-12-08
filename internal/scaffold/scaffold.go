@@ -46,6 +46,7 @@ func Generate(p Params) ([]File, error) {
 		{Path: "nginx/conf.d/hardening.conf", Content: HardeningConf},
 		{Path: "scripts/backup-postgres.sh", Content: BackupScript, Exec: true},
 		{Path: ".github/workflows/deploy.yml", Content: renderDeployWorkflow(p)},
+		{Path: SSHAccessWorkflowPath, Content: SSHAccessWorkflow},
 		{Path: "DEPLOY.md", Content: deployDoc},
 	}
 	if p.ImageBuild == BuildGeneratedDockerfile {

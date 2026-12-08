@@ -1,0 +1,116 @@
+package scaffold
+
+// SSHAccessWorkflowPath is where the recovery workflow lives in a repository.
+const SSHAccessWorkflowPath = ".github/workflows/ssh-access.yml"
+
+// SSHAccessWorkflow lets a new machine back into the server with no console:
+// it reaches the server with the deploy key this repository already holds and
+// runs `serv-kun ssh keys add` there. A lost workstation then costs a click in
+// the Actions tab instead of a session in the provider's web console.
+//
+// Inputs go through env, never into the script text: ${{ inputs.x }} pasted
+// into a run: block is shell injection for anyone who can start the workflow.
+const SSHAccessWorkflow = `name: Grant SSH access
+
+# Lets a new machine log in to the server, without the provider's web console.
+# Run it by hand: Actions > Grant SSH access > Run workflow.
+#
+# MANUAL, before running it:
+#   1. On the new machine:  ssh-keygen -t ed25519 -C "<machine name>"
+#   2. Either add ~/.ssh/id_ed25519.pub to your GitHub account (Settings >
+#      SSH and GPG keys) and give your GitHub username below, or paste the
+#      .pub file's single line as public_key. Never the file without .pub.
+#
+# It connects with the same secrets as the deploy workflow, so it only works
+# while that deploy key is still authorized on the server, and the server
+# needs serv-kun 1.5.6 or later plus the sudo rule from 'serv-kun ci'.
+#
+# Anyone who can run workflows in this repository (write access) can add a
+# key with this. They could already change what the deploy runs on the
+# server, so it widens little, but it is worth knowing.
+#
+# MANUAL, afterwards: log in from the new machine, then remove the lost
+# machine's key with 'sudo serv-kun ssh keys remove'. It shows when each key
+# last logged in, which is how to tell the lost one from this deploy key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      github_user:
+        description: "GitHub username whose public keys (github.com/<name>.keys) to add"
+        required: false
+      public_key:
+        description: "Or one public key line: ssh-ed25519 AAAA... comment"
+        required: false
+      server_user:
+        description: "Server account to add them to (empty: the deploy user)"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  grant:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the inputs and secrets
+        env:
+          HETZNER_HOST: ${{ secrets.HETZNER_HOST }}
+          HETZNER_SSH_USER: ${{ secrets.HETZNER_SSH_USER }}
+          HETZNER_SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          GH_USER: ${{ inputs.github_user }}
+          PUB_KEY: ${{ inputs.public_key }}
+          SERVER_USER: ${{ inputs.server_user }}
+        run: |
+          missing=
+          for name in HETZNER_HOST HETZNER_SSH_USER HETZNER_SSH_KEY; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Secrets not set:$missing — the same ones the deploy workflow uses."
+            exit 1
+          fi
+          if [ -z "$GH_USER" ] && [ -z "$PUB_KEY" ]; then
+            echo "::error::Give github_user or public_key."
+            exit 1
+          fi
+          if [ -n "$GH_USER" ] && ! printf '%s' "$GH_USER" | grep -Eq '^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$'; then
+            echo "::error::github_user is not a GitHub username."
+            exit 1
+          fi
+          case "$PUB_KEY" in
+            *PRIVATE*) echo "::error::That is a private key. Paste the .pub file instead, and treat that private key as exposed."; exit 1 ;;
+          esac
+          if [ -n "$PUB_KEY" ] && ! printf '%s' "$PUB_KEY" | grep -Eq '^[A-Za-z0-9@._+/=:, -]+$'; then
+            echo "::error::public_key has characters an SSH public key line doesn't."
+            exit 1
+          fi
+          if [ -n "$SERVER_USER" ] && ! printf '%s' "$SERVER_USER" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
+            echo "::error::server_user is not a Linux username."
+            exit 1
+          fi
+
+      - name: Add the keys on the server
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          GH_USER: ${{ inputs.github_user }}
+          PUB_KEY: ${{ inputs.public_key }}
+          SERVER_USER: ${{ inputs.server_user }}
+        with:
+          host: ${{ secrets.HETZNER_HOST }}
+          username: ${{ secrets.HETZNER_SSH_USER }}
+          key: ${{ secrets.HETZNER_SSH_KEY }}
+          envs: GH_USER,PUB_KEY,SERVER_USER
+          script: |
+            set -e
+            set -- --user "${SERVER_USER:-$(id -un)}"
+            [ -z "$GH_USER" ] || set -- "$@" --github "$GH_USER"
+            [ -z "$PUB_KEY" ] || set -- "$@" --key "$PUB_KEY"
+            if ! sudo -n serv-kun ssh keys --help >/dev/null 2>&1; then
+              echo "serv-kun on the server is older than 1.5.6, or 'serv-kun ci' was never run there."
+              echo "MANUAL: update it from the provider's console:"
+              echo "  curl -fsSL https://raw.githubusercontent.com/lahat-m/serv-kun/main/install.sh | sudo bash"
+              exit 1
+            fi
+            sudo -n serv-kun ssh keys add "$@"
+`

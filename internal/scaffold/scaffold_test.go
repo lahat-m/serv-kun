@@ -79,6 +79,7 @@ func TestGenerateReturnsAllFiles(t *testing.T) {
 		"nginx/conf.d/hardening.conf",
 		"scripts/backup-postgres.sh",
 		".github/workflows/deploy.yml",
+		".github/workflows/ssh-access.yml",
 		"DEPLOY.md",
 	}
 	if len(files) != len(want) {
@@ -247,5 +248,39 @@ func TestExistingDataVolume(t *testing.T) {
 		if got := ExistingDataVolume(in); got != want {
 			t.Errorf("ExistingDataVolume(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// The recovery workflow takes text from whoever starts it. Interpolated into
+// a run: or script: block, ${{ inputs.x }} would be shell injection; it has to
+// arrive as an environment variable and be checked before it is used.
+func TestSSHAccessWorkflowKeepsInputsOutOfScripts(t *testing.T) {
+	w := SSHAccessWorkflow
+	for _, block := range []string{"run: |", "script: |"} {
+		i := strings.Index(w, block)
+		if i < 0 {
+			t.Fatalf("workflow has no %q block", block)
+		}
+		body := w[i:]
+		if j := strings.Index(body[len(block):], "\n      - "); j >= 0 {
+			body = body[:len(block)+j]
+		}
+		if strings.Contains(body, "${{") {
+			t.Errorf("%s block interpolates an expression:\n%s", block, body)
+		}
+	}
+	for _, want := range []string{
+		"workflow_dispatch:",
+		"envs: GH_USER,PUB_KEY,SERVER_USER",
+		"sudo -n serv-kun ssh keys add \"$@\"",
+		"*PRIVATE*)",
+		"permissions:\n  contents: read",
+	} {
+		if !strings.Contains(w, want) {
+			t.Errorf("workflow missing %q", want)
+		}
+	}
+	if strings.Contains(w, "\t") {
+		t.Error("YAML must not contain tabs")
 	}
 }

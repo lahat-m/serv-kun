@@ -672,6 +672,84 @@ aborting the run. Every pattern is anchored at the start of the message, so a
 username crafted to look like a log line can't attribute attempts to an
 address of the attacker's choosing.
 
+### ssh keys — login keys, and getting back in after losing a machine
+
+```bash
+sudo serv-kun ssh keys --user deploy                       # each key, with its last login and from where
+sudo serv-kun ssh keys add --user deploy --github lahat-m  # every key on that GitHub account
+sudo serv-kun ssh keys add --user deploy --key "ssh-ed25519 AAAA... laptop"
+sudo serv-kun ssh keys remove --user deploy                # pick from the list
+```
+
+Once `ssh harden` has run, a server accepts only keys. If the one machine
+holding the key is lost, nothing can log in over SSH. These are the ways
+back, with the steps serv-kun can't do for you marked **MANUAL**.
+
+**MANUAL, on the new machine, in every case:**
+
+```bash
+ssh-keygen -t ed25519 -C "new-workstation"
+cat ~/.ssh/id_ed25519.pub
+```
+
+Add that `.pub` line to your GitHub account (**Settings → SSH and GPG
+keys**). This makes it fetchable at `https://github.com/<you>.keys`, which
+is what the steps below use.
+
+**Route A: the "Grant SSH access" workflow (no console).** `springboot init`
+generates `.github/workflows/ssh-access.yml`. For a project created before
+that, run `serv-kun ssh keys workflow --dir <repo>` on your workstation, then
+commit and push it. Set this up *before* you need it. When a machine is lost:
+
+1. **MANUAL:** in the repository, open **Actions → Grant SSH access → Run
+   workflow** and give your GitHub username. You can paste a `.pub` line
+   instead.
+2. The workflow connects with the deploy key the repository already holds and
+   runs `serv-kun ssh keys add` on the server.
+
+It needs the deploy key to still be authorized on the server, serv-kun 1.5.6
+or later there, and the sudo rule from `serv-kun ci`. Anyone with write
+access to the repository can run it. They could already change what the
+deploy runs on the server, so it widens access little, but know that it does.
+
+**Route B: the provider's web console.**
+
+1. **MANUAL:** open the console (Hetzner: **Servers → your server →
+   Console**) and log in as your user with its password. A forgotten password
+   can be reset with **Rescue → Reset root password**, after which you log
+   in as `root`. `ssh harden` only stops root over SSH, not on the console.
+2. Run one short line. The console makes pasting a whole key unreliable,
+   which is why this fetches it instead:
+   ```bash
+   sudo serv-kun ssh keys add --user <you> --github <your GitHub username>
+   ```
+
+**Then, either way:**
+
+1. **MANUAL:** log in from the new machine with `ssh <you>@<server IP>`. Use
+   the IP, not a domain proxied through Cloudflare, which only passes web
+   traffic.
+2. **MANUAL:** remove the lost machine's key with
+   `sudo serv-kun ssh keys remove --user <you>`. The list shows when each key
+   last logged in and from where. The deploy key logs in from GitHub's
+   addresses on every deploy; the lost machine's stopped when it was lost.
+   Keep the deploy key, or deploys stop.
+
+What `add` and `remove` check, so you don't have to:
+
+- **Keys are verified before writing.** A key cut short or damaged in a
+  paste, or a private key pasted by mistake, is refused. A key already
+  there (same fingerprint) is skipped.
+- **Ownership and modes are set the way sshd requires:** `~/.ssh` 0700,
+  `authorized_keys` 0600, owned by the user. With anything else sshd ignores
+  the keys and says so only in its own log.
+- **Warnings for what would still block the new key:** a firewall that only
+  lets SSH in from certain addresses (**MANUAL:** allow the new machine's
+  IP), a home directory others can write to, or an sshd that reads keys from
+  elsewhere.
+- **`remove` refuses to take away the last key** while sshd doesn't accept
+  passwords. That would leave only the console route.
+
 ### firewall — default-deny inbound
 
 ```bash
