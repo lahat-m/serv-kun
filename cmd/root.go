@@ -36,7 +36,7 @@ Commands:
   springboot update Pull patched nginx/postgres/certbot images; --schedule runs it nightly
   springboot postgres-upgrade  Move Postgres to a new major version (--to 19), keeping the data
   springboot tls    Issue or reissue the TLS certificate, without re-running setup
-  springboot clean  Delete the stack's containers, images, and build cache, keeping volumes
+  springboot clean  Delete containers, images, and build cache; --all also wipes the volumes
   springboot status Show container status and check the app's health endpoint
   springboot logs   Tail logs for a compose service`,
 }
