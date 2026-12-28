@@ -85,7 +85,7 @@ jobs:
             exit 1
           fi
           if [ -z "$GH_USER" ] && [ -z "$PUB_KEY" ]; then
-            echo "::error::Give github_user or public_key."
+            echo "::error::Both github_user and public_key were empty. Run the workflow again (Run workflow, not Re-run) and paste the line from ~/.ssh/__NAME__.pub into public_key."
             exit 1
           fi
           if [ -n "$GH_USER" ] && ! printf '%s' "$GH_USER" | grep -Eq '^[A-Za-z0-9](-?[A-Za-z0-9]){0,38}$'; then
