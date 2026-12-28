@@ -84,9 +84,9 @@ func runSpringbootTLS(cmd *cobra.Command, _ []string) error {
 			return fmt.Errorf("a valid certificate for %s is already installed (expires %s)\n\n"+
 				"Reissuing spends one of five duplicate certificates allowed per 168 hours.\n"+
 				"If nginx is serving the old one, reload it instead:\n"+
-				"  docker compose -f %s exec nginx nginx -s reload\n\n"+
+				"  %s\n\n"+
 				"To reissue anyway: sudo %s --force",
-				domain, detail, proj.File, cmd.CommandPath())
+				domain, detail, proj.CommandLine("exec", "nginx", "nginx", "-s", "reload"), cmd.CommandPath())
 		}
 		fmt.Printf("! A valid certificate is already installed (expires %s) — reissuing because --force was passed.\n\n", detail)
 	case certPlaceholder:

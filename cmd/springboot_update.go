@@ -124,6 +124,7 @@ func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
 	}
 
 	warnStaleImages(cfg, services)
+	refreshEdge()
 
 	// Fail the run, so a held-back database shows in `systemctl --failed`
 	// and the timer's journal rather than only in output nobody reads.
@@ -168,6 +169,25 @@ type stackService struct {
 		Source string `json:"source"`
 		Target string `json:"target"`
 	} `json:"volumes"`
+	Ports []struct {
+		Target    int    `json:"target"`
+		Published string `json:"published"`
+	} `json:"ports"`
+	// Networks has a key for each network the service is on; compose fills
+	// in "default" for a service that names none.
+	Networks      map[string]json.RawMessage `json:"networks"`
+	ContainerName string                     `json:"container_name"`
+}
+
+// publishes reports whether the service publishes container port target on
+// the host.
+func (s stackService) publishes(target int) bool {
+	for _, p := range s.Ports {
+		if p.Target == target && p.Published != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // pullable lists the services that run a registry image, sorted, leaving out

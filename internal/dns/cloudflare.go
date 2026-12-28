@@ -71,3 +71,9 @@ func allCloudflare(ips []string) bool {
 	}
 	return true
 }
+
+// CloudflareCIDRs is Cloudflare's published edge ranges, for allowing only
+// Cloudflare to connect.
+func CloudflareCIDRs() []string {
+	return append([]string(nil), cloudflareCIDRs...)
+}

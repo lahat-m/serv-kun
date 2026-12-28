@@ -374,6 +374,7 @@ sudo serv-kun springboot deploy   # manual redeploy, with automatic rollback
 sudo serv-kun springboot update   # pull patched nginx/postgres/certbot now (also runs nightly)
 sudo serv-kun springboot tls      # reissue the certificate, without re-running setup
 sudo serv-kun springboot postgres-upgrade --to 19   # new Postgres major version, data carried over
+sudo serv-kun springboot edge     # share the server with other sites (see below)
 ```
 
 > **Resetting the stack:** `docker compose down` (no `-v`) rebuilds every
@@ -1075,6 +1076,64 @@ compose project (`serv-kun-update-<project>.timer`). See what it did with
 sudo serv-kun springboot status   # docker compose ps + a health-endpoint check
 sudo serv-kun springboot logs     # tail -f the app container's logs
 ```
+
+### Several sites on one server
+
+Every stack's nginx publishes ports 80 and 443, so out of the box one server
+runs one site, and a second stack fails with `port is already allocated`. And
+a Java app without a memory limit sizes itself to the whole server, so several
+of them ask for more memory than there is. `springboot edge` deals with both:
+
+```bash
+cd /opt/kuniel && sudo serv-kun springboot edge   # once per stack already on the server
+sudo serv-kun springboot edge --list              # the sites, and the memory they add up to
+```
+
+The first run puts a front proxy of serv-kun's own (`serv-kun-edge`, an nginx)
+on ports 80 and 443 and moves the stack behind it; the site is unreachable
+for a few seconds. After that, `springboot setup` of a new stack on the server
+goes behind the proxy by itself.
+
+- **HTTPS passes through untouched,** routed by domain. Each stack keeps its
+  own nginx, certificates, renewals and configuration. Plain HTTP is routed by
+  domain too, for Let's Encrypt's challenges.
+- **Each app gets a memory limit:** `--memory 1g` unless you give another.
+  `--list` warns when the limits add up to more than the server has, and says
+  what each app can have instead.
+- **Behind Cloudflare** (found from the domain's DNS; `--cloudflare yes|no`
+  to say otherwise), the proxy accepts the site's traffic only from
+  Cloudflare's addresses, fetched fresh each night. That keeps visitor IPs
+  right: the stack's nginx can go on believing Cloudflare's
+  `CF-Connecting-IP`, because nothing else can reach it. A site not behind
+  Cloudflare works too, but its nginx sees the proxy's address as every
+  visitor's.
+- **Nothing in the repository changes.** How the server runs the stack goes
+  in `serv-kun.override.yml` beside the compose file (kept out of `git
+  status`), which every serv-kun command includes and a deploy's `git pull`
+  leaves alone. To run compose by hand, name both files:
+  `docker compose -f docker-compose.prod.yml -f serv-kun.override.yml --env-file .env.prod ...`
+- **Clashes are refused:** a domain another stack serves, a `container_name`
+  another stack has, or the same compose project name from two directories.
+
+`--remove` takes a stack off the proxy; the last one to go takes the proxy
+with it and gets ports 80 and 443 back.
+
+**Moving a site from a server of its own** (MANUAL, a few minutes of downtime
+at the switch):
+
+1. Put the stack on the new server: clone the repository to its directory,
+   and copy `.env.prod` and `certs/` (the app's JWT keys) over from the old
+   one.
+2. Copy the certificates, so the site doesn't need new ones while DNS still
+   points at the old server: the contents of its `certbot-certs` volume
+   (`/etc/letsencrypt` in the certbot container).
+3. Start the database alone (`docker compose ... up -d db`) and restore a
+   fresh `pg_dump` of the old one into it — before the app ever runs, or it
+   creates empty tables the restore then trips over.
+4. `sudo serv-kun springboot edge` in its directory, then
+   `sudo serv-kun springboot deploy`.
+5. Point the domain at the new server in Cloudflare, change the repository's
+   `HETZNER_HOST` secret, and delete the old server once nothing reaches it.
 
 ### Upgrading Postgres to a new major version
 

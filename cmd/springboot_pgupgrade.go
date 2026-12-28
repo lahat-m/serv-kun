@@ -325,7 +325,7 @@ func (u *pgUpgrade) run() error {
 	fmt.Println("\nBringing the stack back...")
 	if err := u.proj.Run("up", "-d"); err != nil {
 		return fmt.Errorf("the data is on PostgreSQL %s and checked, but compose up failed: %w — "+
-			"fix that and run: sudo docker compose -f %s --env-file %s up -d", u.target.major, err, u.proj.File, u.proj.EnvFile)
+			"fix that and run: %s", u.target.major, err, u.proj.CommandLine("up", "-d"))
 	}
 	u.checkHealth()
 	u.summary()
@@ -727,8 +727,7 @@ func (u *pgUpgrade) rollbackDatabase() error {
 	}
 	f.Close()
 
-	c := exec.Command("docker", "compose", "-f", u.proj.File, "-f", f.Name(), "--env-file", u.proj.EnvFile,
-		"up", "-d", "--no-deps", "--force-recreate", u.svc)
+	c := exec.Command("docker", u.proj.ArgsWith([]string{f.Name()}, "up", "-d", "--no-deps", "--force-recreate", u.svc)...)
 	c.Dir, c.Stdout, c.Stderr = u.proj.Dir, os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
 		return err
@@ -781,7 +780,7 @@ func (u *pgUpgrade) summary() {
 	}
 	fmt.Println("Going back: put the compose file's postgres service back as it was (image, and data mount if you")
 	fmt.Println("changed it) and run")
-	fmt.Printf("  sudo docker compose -f %s --env-file %s up -d --force-recreate %s\n", u.proj.File, u.proj.EnvFile, u.svc)
+	fmt.Printf("  %s\n", u.proj.CommandLine("up", "-d", "--force-recreate", u.svc))
 	fmt.Println("Anything written since the upgrade stays behind on the new version.")
 	fmt.Println()
 	fmt.Println("Once you're sure, reclaim the space the old version holds:")

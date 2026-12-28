@@ -99,7 +99,7 @@ func init() {
 	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd, sshKeysCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
 	repoCmd.AddCommand(repoCloneCmd)
-	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
+	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootEdgeCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
 	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, updatesCmd, postgresCmd, nodeCmd, springbootCmd)
 }
 

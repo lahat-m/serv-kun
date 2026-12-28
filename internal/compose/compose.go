@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,14 +20,58 @@ type Project struct {
 	Dir     string // directory containing the compose file (cwd for the command)
 	File    string // e.g. "docker-compose.prod.yml"
 	EnvFile string // e.g. ".env.prod"
+	// NoOverride leaves OverrideFile out, to read the stack as its
+	// repository defines it.
+	NoOverride bool
+}
+
+// OverrideFile is the compose file serv-kun keeps next to a stack's own for
+// what belongs to the server rather than to the repository: running behind
+// the server's shared front proxy, and the app's memory limit (see
+// `springboot edge`). It is not in the repository, so the `git pull` a deploy
+// runs leaves it alone, and every compose command serv-kun runs includes it
+// when it is there.
+const OverrideFile = "serv-kun.override.yml"
+
+// Files lists the project's compose files, in the order compose merges them.
+func (p Project) Files() []string {
+	files := []string{p.File}
+	if p.HasOverride() {
+		files = append(files, OverrideFile)
+	}
+	return files
+}
+
+// HasOverride reports whether the stack has an OverrideFile in use.
+func (p Project) HasOverride() bool {
+	if p.NoOverride {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(p.Dir, OverrideFile))
+	return err == nil
 }
 
 // Args builds the full "docker compose ..." argument list for extra —
 // pulled out from command() so the construction logic is testable without
 // actually invoking docker.
 func (p Project) Args(extra ...string) []string {
-	base := []string{"compose", "-f", p.File, "--env-file", p.EnvFile}
+	return p.ArgsWith(nil, extra...)
+}
+
+// ArgsWith is Args with more compose files merged in after the project's.
+func (p Project) ArgsWith(moreFiles []string, extra ...string) []string {
+	base := []string{"compose"}
+	for _, f := range append(p.Files(), moreFiles...) {
+		base = append(base, "-f", f)
+	}
+	base = append(base, "--env-file", p.EnvFile)
 	return append(base, extra...)
+}
+
+// CommandLine is the command a person would type, from the project's
+// directory, to run args against it.
+func (p Project) CommandLine(args ...string) string {
+	return "sudo docker " + strings.Join(p.Args(args...), " ")
 }
 
 func (p Project) command(args ...string) *exec.Cmd {

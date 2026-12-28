@@ -401,6 +401,14 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 		}
 	}
 
+	// ── Other stacks on this server ─────────────────────────────────────────
+	// Before the TLS bootstrap starts nginx: on a server with a front proxy,
+	// nginx must come up behind it, and the proxy must already route the
+	// domain for Let's Encrypt's challenge to arrive.
+	if err := prepareSharedServer(proj); err != nil {
+		return err
+	}
+
 	// ── TLS bootstrap (dummy cert → real cert → reload), then bring up the stack ──
 	if err := bootstrapTLS(proj, basics.AppDomain, basics.CertbotEmail); err != nil {
 		return fmt.Errorf("TLS bootstrap: %w", err)

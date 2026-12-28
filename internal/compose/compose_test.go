@@ -1,6 +1,11 @@
 package compose
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestProjectArgs(t *testing.T) {
 	p := Project{Dir: "/opt/app", File: "docker-compose.prod.yml", EnvFile: ".env.prod"}
@@ -78,5 +83,27 @@ func TestProjectArgsNoExtra(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("Args()[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestProjectArgsIncludeTheOverride(t *testing.T) {
+	dir := t.TempDir()
+	p := Project{Dir: dir, File: "docker-compose.prod.yml", EnvFile: ".env.prod"}
+	if p.HasOverride() {
+		t.Fatal("HasOverride with no override file")
+	}
+	if err := os.WriteFile(filepath.Join(dir, OverrideFile), []byte("services: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := "compose -f docker-compose.prod.yml -f serv-kun.override.yml --env-file .env.prod up -d"
+	if got := strings.Join(p.Args("up", "-d"), " "); got != want {
+		t.Errorf("Args = %q, want %q", got, want)
+	}
+	if got := strings.Join(p.ArgsWith([]string{"/tmp/x.yml"}, "up"), " "); got != "compose -f docker-compose.prod.yml -f serv-kun.override.yml -f /tmp/x.yml --env-file .env.prod up" {
+		t.Errorf("ArgsWith = %q", got)
+	}
+	p.NoOverride = true
+	if got := strings.Join(p.Args("config"), " "); got != "compose -f docker-compose.prod.yml --env-file .env.prod config" {
+		t.Errorf("Args with NoOverride = %q", got)
 	}
 }
