@@ -153,7 +153,8 @@ type stackConfig struct {
 	// Volumes maps each volume key to its real name (<project>_<key>, or
 	// whatever `name:` overrides it with).
 	Volumes map[string]struct {
-		Name string `json:"name"`
+		Name     string `json:"name"`
+		External bool   `json:"external"`
 	} `json:"volumes"`
 }
 

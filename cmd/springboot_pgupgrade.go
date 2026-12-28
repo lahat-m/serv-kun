@@ -443,47 +443,19 @@ func (u *pgUpgrade) dump() error {
 // checkCluster refuses a cluster this would only half-migrate, and one there
 // is no room to copy.
 func (u *pgUpgrade) checkCluster(container string) error {
-	q := fmt.Sprintf(`SELECT 'database ' || datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', %s)
-UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> %s ORDER BY 1`,
-		quoteLiteral(u.db), quoteLiteral(u.user))
-	out, err := psql(container, u.user, u.db, q)
+	settings, err := checkOneDatabase(container, u.user, u.db)
 	if err != nil {
-		return fmt.Errorf("inspect the cluster: %w", err)
+		return err
 	}
-	if out != "" {
-		return fmt.Errorf("the cluster holds more than database %s and role %s — also %s. This migrates the one database "+
-			"the compose file names; move the rest by hand, or drop them, and run this again", u.db, u.user, strings.ReplaceAll(out, "\n", ", "))
-	}
-
-	// The postgres database is there in every cluster and is not migrated —
-	// fine while it is empty, as it is unless someone put tables in it.
-	if u.db != "postgres" {
-		out, err := psql(container, u.user, "postgres", userRelationsQuery)
-		if err != nil {
-			return fmt.Errorf("inspect the postgres database: %w", err)
-		}
-		if out != "" {
-			return fmt.Errorf("the postgres database holds tables of its own (%s), and this migrates only %s. "+
-				"Move them into %s, or drop them, and run this again", strings.ReplaceAll(out, "\n", ", "), u.db, u.db)
-		}
-	}
-
-	// ALTER DATABASE/ROLE ... SET lives outside any one database, so a dump
-	// of one doesn't carry it. Rare, and quoting each kind of setting back
-	// correctly is its own project — say what they were instead.
-	out, err = psql(container, u.user, u.db, dbRoleSettingsQuery)
-	if err != nil {
-		return fmt.Errorf("read database and role settings: %w", err)
-	}
-	if out != "" {
-		u.settings = strings.Split(out, "\n")
+	if len(settings) > 0 {
+		u.settings = settings
 		fmt.Println("! Settings made with ALTER DATABASE or ALTER ROLE ... SET are not carried over; set them again on the new version:")
 		for _, s := range u.settings {
 			fmt.Printf("    %s\n", s)
 		}
 	}
 
-	out, err = psql(container, u.user, u.db, "SELECT pg_database_size(current_database())")
+	out, err := psql(container, u.user, u.db, "SELECT pg_database_size(current_database())")
 	if err != nil {
 		return fmt.Errorf("database size: %w", err)
 	}
@@ -496,6 +468,49 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 		}
 	}
 	return nil
+}
+
+// checkOneDatabase refuses a cluster that holds more than the database db
+// and role user, which a dump of db wouldn't carry: other databases, other
+// roles, tables in the postgres database. It returns the ALTER DATABASE/ROLE
+// ... SET settings, which a dump of one database doesn't carry either.
+func checkOneDatabase(container, user, db string) ([]string, error) {
+	q := fmt.Sprintf(`SELECT 'database ' || datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', %s)
+UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> %s ORDER BY 1`,
+		quoteLiteral(db), quoteLiteral(user))
+	out, err := psql(container, user, db, q)
+	if err != nil {
+		return nil, fmt.Errorf("inspect the cluster: %w", err)
+	}
+	if out != "" {
+		return nil, fmt.Errorf("the cluster holds more than database %s and role %s — also %s. This moves the one database "+
+			"the compose file names; move the rest by hand, or drop them, and run this again", db, user, strings.ReplaceAll(out, "\n", ", "))
+	}
+
+	// The postgres database is there in every cluster and is not moved —
+	// fine while it is empty, as it is unless someone put tables in it.
+	if db != "postgres" {
+		out, err := psql(container, user, "postgres", userRelationsQuery)
+		if err != nil {
+			return nil, fmt.Errorf("inspect the postgres database: %w", err)
+		}
+		if out != "" {
+			return nil, fmt.Errorf("the postgres database holds tables of its own (%s), and this moves only %s. "+
+				"Move them into %s, or drop them, and run this again", strings.ReplaceAll(out, "\n", ", "), db, db)
+		}
+	}
+
+	// ALTER DATABASE/ROLE ... SET lives outside any one database, so a dump
+	// of one doesn't carry it. Rare, and quoting each kind of setting back
+	// correctly is its own project — say what they were instead.
+	out, err = psql(container, user, db, dbRoleSettingsQuery)
+	if err != nil {
+		return nil, fmt.Errorf("read database and role settings: %w", err)
+	}
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
 }
 
 // userRelationsQuery lists tables, views and sequences someone created, as

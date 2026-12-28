@@ -851,11 +851,11 @@ func containerExists(name string) bool {
 	return exec.Command("docker", "inspect", name).Run() == nil
 }
 
-// prepareSharedServer, run by setup before it starts anything, keeps a new
-// stack from colliding with the others on this server: it joins the front
-// proxy when there is one, and otherwise says what to do when another stack
-// already has ports 80 and 443.
-func prepareSharedServer(proj compose.Project) error {
+// prepareSharedServer, run by setup and import before they start the stack,
+// keeps a new stack from colliding with the others on this server: it joins
+// the front proxy when there is one, or always with alwaysEdge, and otherwise
+// says what to do when another stack already has ports 80 and 443.
+func prepareSharedServer(proj compose.Project, opts edgeOptions, alwaysEdge bool) error {
 	p, err := absProject(proj)
 	if err != nil {
 		return err
@@ -873,9 +873,11 @@ func prepareSharedServer(proj compose.Project) error {
 	if err != nil {
 		return err
 	}
-	if len(sites) > 0 || containerExists(edge.Container) {
-		fmt.Println("This server's front proxy serves other sites — this stack goes behind it too.")
-		site, st, err := planEdgeSite(p, edgeOptions{cloudflare: "auto"})
+	if len(sites) > 0 || containerExists(edge.Container) || alwaysEdge {
+		if len(sites) > 0 {
+			fmt.Println("This server's front proxy serves other sites — this stack goes behind it too.")
+		}
+		site, st, err := planEdgeSite(p, opts)
 		if err != nil {
 			return err
 		}

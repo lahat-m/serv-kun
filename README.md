@@ -375,6 +375,7 @@ sudo serv-kun springboot update   # pull patched nginx/postgres/certbot now (als
 sudo serv-kun springboot tls      # reissue the certificate, without re-running setup
 sudo serv-kun springboot postgres-upgrade --to 19   # new Postgres major version, data carried over
 sudo serv-kun springboot edge     # share the server with other sites (see below)
+sudo serv-kun springboot export   # move the stack to another server, with import (see below)
 ```
 
 > **Resetting the stack:** `docker compose down` (no `-v`) rebuilds every
@@ -1118,22 +1119,58 @@ goes behind the proxy by itself.
 `--remove` takes a stack off the proxy; the last one to go takes the proxy
 with it and gets ports 80 and 443 back.
 
-**Moving a site from a server of its own** (MANUAL, a few minutes of downtime
-at the switch):
+To move a site that has a server of its own onto one of these, see
+[Moving a stack to another server](#moving-a-stack-to-another-server).
 
-1. Put the stack on the new server: clone the repository to its directory,
-   and copy `.env.prod` and `certs/` (the app's JWT keys) over from the old
-   one.
-2. Copy the certificates, so the site doesn't need new ones while DNS still
-   points at the old server: the contents of its `certbot-certs` volume
-   (`/etc/letsencrypt` in the certbot container).
-3. Start the database alone (`docker compose ... up -d db`) and restore a
-   fresh `pg_dump` of the old one into it — before the app ever runs, or it
-   creates empty tables the restore then trips over.
-4. `sudo serv-kun springboot edge` in its directory, then
-   `sudo serv-kun springboot deploy`.
-5. Point the domain at the new server in Cloudflare, change the repository's
-   `HETZNER_HOST` secret, and delete the old server once nothing reaches it.
+### Moving a stack to another server
+
+`springboot export` packs everything a stack has on its server that the
+repository doesn't into one file, and `springboot import` brings the stack
+up from it on another server, before DNS points there:
+
+- the env file, and what the services mount from the project directory that
+  git doesn't track: `certs/`, the app's JWT keys
+- a dump of the database, loaded into the new server's database before the
+  app ever starts there. Every table has to come out with the rows the dump
+  has, or the import stops.
+- the volumes besides the database's: the TLS certificates (so the site
+  needn't wait for new ones) and any uploads. The old nightly backups stay
+  behind.
+
+`export` stops the app first, so nothing it writes after the copy is lost,
+and it never runs on two servers at once. The site is down from then until
+DNS points at the new server — a few minutes. `--keep-running` makes a copy
+without stopping anything.
+
+1. **On the new server** (MANUAL — GitHub asks for the deploy key there):
+   `sudo serv-kun repo clone owner/repo /opt/<name>`. If the app's image is
+   private, also `sudo docker login ghcr.io` there, with a token that can
+   read packages.
+2. **The move**, from your workstation, straight from one server into the
+   other — the bundle isn't stored anywhere on the way:
+
+   ```bash
+   ssh old-server sudo serv-kun springboot export --dir /opt/<name> --out - |
+     ssh new-server sudo serv-kun springboot import --dir /opt/<name> --from - --memory 832m
+   ```
+
+   Or with a file: `export` writes `/var/backups/serv-kun/<project>-<time>.tar.gz`
+   (root only — it holds the secrets and the whole database, unencrypted),
+   copy it over, and `import --from` it. `import` joins the new server's
+   front proxy when it has one (`--memory` sets the app's limit there), and
+   checks the app's health by asking the new server directly.
+3. **Switch over** (MANUAL): point the domain at the new server in
+   Cloudflare, and the repository's `HETZNER_HOST`, `HETZNER_SSH_USER`,
+   `HETZNER_SSH_KEY` and `HETZNER_APP_DIR` secrets at it. Don't push to the
+   repository between the export and this: a deploy to the old server starts
+   the app there again.
+4. Once the site answers from the new server, shut the old one down.
+
+If it doesn't go ahead, `export` printed how to start the app on the old
+server again. `import --replace` loads a newer export over an earlier
+import of the same stack: the database is dropped and loaded again, and
+files that differ are kept as `<name>.bak.<time>`. Importing into a checkout
+of a different repository, or over a stack with data of its own, is refused.
 
 ### Upgrading Postgres to a new major version
 

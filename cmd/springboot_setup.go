@@ -405,7 +405,7 @@ func runSpringbootSetup(cmd *cobra.Command, _ []string) error {
 	// Before the TLS bootstrap starts nginx: on a server with a front proxy,
 	// nginx must come up behind it, and the proxy must already route the
 	// domain for Let's Encrypt's challenge to arrive.
-	if err := prepareSharedServer(proj); err != nil {
+	if err := prepareSharedServer(proj, edgeOptions{cloudflare: "auto"}, false); err != nil {
 		return err
 	}
 

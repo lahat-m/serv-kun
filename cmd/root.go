@@ -35,6 +35,9 @@ Commands:
   springboot deploy Pull the latest app image and redeploy, with automatic rollback
   springboot update Pull patched nginx/postgres/certbot images; --schedule runs it nightly
   springboot postgres-upgrade  Move Postgres to a new major version (--to 19), keeping the data
+  springboot edge   Share the server with other sites behind one front proxy, each app with a memory limit
+  springboot export Pack the stack's env file, keys, database and certificates, to move it to another server
+  springboot import Bring a stack up from an export, data and all, before DNS points at this server
   springboot tls    Issue or reissue the TLS certificate, without re-running setup
   springboot clean  Delete the stack's containers, images, and build cache, keeping volumes
   springboot status Show container status and check the app's health endpoint
@@ -99,7 +102,7 @@ func init() {
 	sshCmd.AddCommand(sshHardenCmd, sshAuditCmd, sshKeysCmd)
 	postgresCmd.AddCommand(postgresSetupCmd, postgresBackupCmd, postgresRestoreCmd)
 	repoCmd.AddCommand(repoCloneCmd)
-	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootEdgeCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
+	springbootCmd.AddCommand(springbootInitCmd, springbootSetupCmd, springbootDeployCmd, springbootUpdateCmd, springbootPostgresUpgradeCmd, springbootEdgeCmd, springbootExportCmd, springbootImportCmd, springbootTLSCmd, springbootCleanCmd, springbootStatusCmd, springbootLogsCmd)
 	rootCmd.AddCommand(nginxCmd, userCmd, ciCmd, repoCmd, sshCmd, firewallCmd, updatesCmd, postgresCmd, nodeCmd, springbootCmd)
 }
 
