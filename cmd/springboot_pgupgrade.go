@@ -319,10 +319,15 @@ type pgUpgrade struct {
 	// "" when it stays on its volume; volumeKey is the new cluster's.
 	renamedFrom, volumeKey string
 	settings               []string // ALTER DATABASE/ROLE ... SET, not carried over
-	wasRunning             []string
-	pinnedSource           string
-	before                 pgupgrade.Counts
-	movedAside             string
+	// roles are the cluster's besides user, carried over by roleScript,
+	// which is kept beside the dump as rolesPath.
+	roles        []string
+	roleScript   []byte
+	rolesPath    string
+	wasRunning   []string
+	pinnedSource string
+	before       pgupgrade.Counts
+	movedAside   string
 	// How far it got, for fail() to undo.
 	builtTarget         bool
 	composeWritten      bool
@@ -474,6 +479,15 @@ func (u *pgUpgrade) dump() error {
 	if err := checkDumpHeader(u.dumpPath); err != nil {
 		return err
 	}
+	if len(u.roles) > 0 {
+		if u.roleScript, err = dumpRoles(name, u.user); err != nil {
+			return err
+		}
+		u.rolesPath = strings.TrimSuffix(u.dumpPath, ".dump") + "-roles.sql"
+		if err := writeNewFile(u.rolesPath, u.roleScript); err != nil {
+			return err
+		}
+	}
 
 	out, err := psql(name, u.user, u.db, pgupgrade.CountQuery)
 	if err != nil {
@@ -484,16 +498,20 @@ func (u *pgUpgrade) dump() error {
 	}
 	fi, _ := os.Stat(u.dumpPath)
 	fmt.Printf("✓ Dumped %d tables (%s)\n", len(u.before), humanBytes(fi.Size()))
+	if len(u.roles) > 0 {
+		fmt.Printf("✓ Dumped the roles besides %s: %s\n", u.user, strings.Join(u.roles, ", "))
+	}
 	return nil
 }
 
 // checkCluster refuses a cluster this would only half-migrate, and one there
 // is no room to copy.
 func (u *pgUpgrade) checkCluster(container string) error {
-	settings, err := checkOneDatabase(container, u.user, u.db)
+	settings, roles, err := checkOneDatabase(container, u.user, u.db)
 	if err != nil {
 		return err
 	}
+	u.roles = roles
 	if len(settings) > 0 {
 		u.settings = settings
 		fmt.Println("! Settings made with ALTER DATABASE or ALTER ROLE ... SET are not carried over; set them again on the new version:")
@@ -518,20 +536,27 @@ func (u *pgUpgrade) checkCluster(container string) error {
 }
 
 // checkOneDatabase refuses a cluster that holds more than the database db
-// and role user, which a dump of db wouldn't carry: other databases, other
-// roles, tables in the postgres database. It returns the ALTER DATABASE/ROLE
-// ... SET settings, which a dump of one database doesn't carry either.
-func checkOneDatabase(container, user, db string) ([]string, error) {
-	q := fmt.Sprintf(`SELECT 'database ' || datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', %s)
-UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> %s ORDER BY 1`,
-		quoteLiteral(db), quoteLiteral(user))
-	out, err := psql(container, user, db, q)
+// carries: other databases, tables in the postgres database. It returns the
+// cluster's roles besides user — such as one the app's migrations create for
+// row-level security — which go along by dumpRoles, and the ALTER
+// DATABASE/ROLE ... SET settings, which nothing carries.
+func checkOneDatabase(container, user, db string) (settings, roles []string, err error) {
+	out, err := psql(container, user, db, fmt.Sprintf(
+		`SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', %s) ORDER BY 1`, quoteLiteral(db)))
 	if err != nil {
-		return nil, fmt.Errorf("inspect the cluster: %w", err)
+		return nil, nil, fmt.Errorf("inspect the cluster: %w", err)
 	}
 	if out != "" {
-		return nil, fmt.Errorf("the cluster holds more than database %s and role %s — also %s. This moves the one database "+
-			"the compose file names; move the rest by hand, or drop them, and run this again", db, user, strings.ReplaceAll(out, "\n", ", "))
+		return nil, nil, fmt.Errorf("the cluster holds more than database %s — also %s. This moves the one database "+
+			"the compose file names; move the others by hand, or drop them, and run this again", db, strings.ReplaceAll(out, "\n", ", "))
+	}
+	out, err = psql(container, user, db, fmt.Sprintf(
+		`SELECT rolname FROM pg_roles WHERE rolname !~ '^pg_' AND rolname <> %s ORDER BY 1`, quoteLiteral(user)))
+	if err != nil {
+		return nil, nil, fmt.Errorf("list the cluster's roles: %w", err)
+	}
+	if out != "" {
+		roles = strings.Split(out, "\n")
 	}
 
 	// The postgres database is there in every cluster and is not moved —
@@ -539,10 +564,10 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 	if db != "postgres" {
 		out, err := psql(container, user, "postgres", userRelationsQuery)
 		if err != nil {
-			return nil, fmt.Errorf("inspect the postgres database: %w", err)
+			return nil, nil, fmt.Errorf("inspect the postgres database: %w", err)
 		}
 		if out != "" {
-			return nil, fmt.Errorf("the postgres database holds tables of its own (%s), and this moves only %s. "+
+			return nil, nil, fmt.Errorf("the postgres database holds tables of its own (%s), and this moves only %s. "+
 				"Move them into %s, or drop them, and run this again", strings.ReplaceAll(out, "\n", ", "), db, db)
 		}
 	}
@@ -552,12 +577,59 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 	// correctly is its own project — say what they were instead.
 	out, err = psql(container, user, db, dbRoleSettingsQuery)
 	if err != nil {
-		return nil, fmt.Errorf("read database and role settings: %w", err)
+		return nil, nil, fmt.Errorf("read database and role settings: %w", err)
 	}
-	if out == "" {
-		return nil, nil
+	if out != "" {
+		settings = strings.Split(out, "\n")
 	}
-	return strings.Split(out, "\n"), nil
+	return settings, roles, nil
+}
+
+// dumpRoles is pg_dumpall --roles-only of the cluster in container: every
+// role, with its attributes, password and memberships. Reading passwords
+// takes a superuser, which the image makes of POSTGRES_USER.
+func dumpRoles(container, user string) ([]byte, error) {
+	var stdout, stderr bytes.Buffer
+	c := exec.Command("docker", "exec", container, "pg_dumpall", "-U", user, "--roles-only")
+	c.Stdout, c.Stderr = &stdout, &stderr
+	if err := c.Run(); err != nil {
+		return nil, fmt.Errorf("pg_dumpall --roles-only: %w\n%s", err, stderr.String())
+	}
+	return stdout.Bytes(), nil
+}
+
+// restoreRoles creates the roles of script, dumpRoles' output, in the
+// cluster in container — all of them or, on an error, none — and leaves
+// user, which the image made, as it is.
+func restoreRoles(container, user, db string, script []byte) error {
+	out, err := psql(container, user, db, "SELECT rolname FROM pg_roles")
+	if err != nil {
+		return fmt.Errorf("list the roles: %w", err)
+	}
+	existing := map[string]bool{}
+	for _, r := range strings.Split(out, "\n") {
+		existing[r] = true
+	}
+	var stderr bytes.Buffer
+	c := exec.Command("docker", "exec", "-i", container, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1",
+		"--single-transaction", "-U", user, "-d", db)
+	c.Stdin = strings.NewReader(pgupgrade.RoleScript(string(script), user, existing))
+	c.Stdout, c.Stderr = io.Discard, &stderr
+	if err := c.Run(); err != nil {
+		return fmt.Errorf("create the roles: %w\n%s", err, stderr.String())
+	}
+	return nil
+}
+
+// restoreArgs are pg_restore's for loading a dump into db as user. With the
+// roles carried over, objects keep their owners; without, the one role
+// there is owns everything, as it did.
+func restoreArgs(user, db string, rolesCarried bool) []string {
+	args := []string{"pg_restore", "-U", user, "-d", db, "--exit-on-error", "--single-transaction"}
+	if !rolesCarried {
+		args = append(args, "--no-owner")
+	}
+	return args
 }
 
 // volumeRenameBlocked says why the data volume key can't move to the
@@ -675,6 +747,12 @@ func (u *pgUpgrade) build() error {
 		return err
 	}
 
+	if len(u.roles) > 0 {
+		fmt.Printf("Creating the roles %s...\n", strings.Join(u.roles, ", "))
+		if err := restoreRoles(name, u.user, u.db, u.roleScript); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("Restoring %s...\n", u.dumpPath)
 	f, err := os.Open(u.dumpPath)
 	if err != nil {
@@ -682,8 +760,7 @@ func (u *pgUpgrade) build() error {
 	}
 	defer f.Close()
 	var stderr bytes.Buffer
-	c := exec.Command("docker", "exec", "-i", name, "pg_restore", "-U", u.user, "-d", u.db,
-		"--no-owner", "--exit-on-error", "--single-transaction")
+	c := exec.Command("docker", append([]string{"exec", "-i", name}, restoreArgs(u.user, u.db, len(u.roles) > 0)...)...)
 	c.Stdin, c.Stdout, c.Stderr = f, io.Discard, &stderr
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("pg_restore: %w\n%s", err, stderr.String())
@@ -857,6 +934,9 @@ func (u *pgUpgrade) summary() {
 	fmt.Printf("✓ %s runs PostgreSQL %s, with every row it had on %s.\n", u.svc, u.target.major, u.source.major)
 	fmt.Println()
 	fmt.Printf("  Dump (also a backup):   %s\n", u.dumpPath)
+	if u.rolesPath != "" {
+		fmt.Printf("  Its roles:              %s\n", u.rolesPath)
+	}
 	fmt.Printf("  Old data, untouched:    %s on %s\n", u.source.pgdata, describeMount(u.source.dataMount))
 	if u.movedAside != "" {
 		fmt.Printf("  Cluster moved aside:    %s\n", u.movedAside)
@@ -1238,6 +1318,19 @@ func psql(container, user, db, query string) (string, error) {
 		return "", fmt.Errorf("%w\n%s", err, stderr.String())
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// writeNewFile writes data to a new file at path that only root reads.
+func writeNewFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 func quoteLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

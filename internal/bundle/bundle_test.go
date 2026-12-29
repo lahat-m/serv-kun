@@ -69,6 +69,24 @@ func TestBundleMissingVolumeIsRefused(t *testing.T) {
 	}
 }
 
+func TestBundleRolesMustMatchTheManifest(t *testing.T) {
+	withRoles := &Database{Name: "mis", User: "mis", Roles: []string{"splm_app"}}
+	ok := writeBundle(t, map[string]string{DatabaseEntry: "PGDMP", RolesEntry: "CREATE ROLE splm_app;"}, Manifest{Database: withRoles})
+	got, err := Read(bytes.NewReader(ok), t.TempDir())
+	if err != nil || len(got.Database.Roles) != 1 {
+		t.Errorf("a bundle with its roles: %+v, %v", got.Database, err)
+	}
+	for name, data := range map[string][]byte{
+		"roles named, none held": writeBundle(t, map[string]string{DatabaseEntry: "PGDMP"}, Manifest{Database: withRoles}),
+		"roles held, none named": writeBundle(t, map[string]string{DatabaseEntry: "PGDMP", RolesEntry: "x"},
+			Manifest{Database: &Database{Name: "mis", User: "mis"}}),
+	} {
+		if _, err := Read(bytes.NewReader(data), t.TempDir()); err == nil {
+			t.Errorf("%s: read", name)
+		}
+	}
+}
+
 func TestAddFileRefusesOddNames(t *testing.T) {
 	w := NewWriter(&bytes.Buffer{})
 	for _, name := range []string{ManifestEntry, "../x", "volumes/../../etc/passwd.tar", "volumes/a/b.tar", "other"} {

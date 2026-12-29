@@ -116,7 +116,7 @@ func runSpringbootExport(cmd *cobra.Command, _ []string) error {
 	if err != nil || !containerRunning(cid) {
 		return fmt.Errorf("%s isn't running — start the stack (sudo serv-kun springboot deploy) and run this again", svc)
 	}
-	settings, err := checkOneDatabase(cid, user, db)
+	settings, roles, err := checkOneDatabase(cid, user, db)
 	if err != nil {
 		return err
 	}
@@ -148,6 +148,20 @@ func runSpringbootExport(cmd *cobra.Command, _ []string) error {
 		if free, ok := freeBytes(tmp); ok && free < uint64(size)+256<<20 {
 			return fmt.Errorf("%s has %s free, and the dump of a %s database needs about that much and more",
 				filepath.Dir(tmp), humanBytes(int64(free)), humanBytes(size))
+		}
+	}
+
+	// The roles first, while the site is still up: they change only with
+	// a migration, which needs the app.
+	rolesPath := ""
+	if len(roles) > 0 {
+		script, err := dumpRoles(cid, user)
+		if err != nil {
+			return err
+		}
+		rolesPath = filepath.Join(tmp, bundle.RolesEntry)
+		if err := writeNewFile(rolesPath, script); err != nil {
+			return err
 		}
 	}
 
@@ -199,7 +213,7 @@ func runSpringbootExport(cmd *cobra.Command, _ []string) error {
 		ID: bundle.NewID(), Created: time.Now().UTC(), ServKun: rootCmd.Version, Host: host,
 		Project: cfg.Name, Dir: proj.Dir, Repo: gitRepo(proj.Dir), Domain: env["APP_DOMAIN"], EnvFile: proj.EnvFile,
 		Files:      roots,
-		Database:   &bundle.Database{Service: svc, User: user, Name: db, ServerVersionNum: version},
+		Database:   &bundle.Database{Service: svc, User: user, Name: db, ServerVersionNum: version, Roles: roles},
 		Volumes:    volumes,
 		DBSettings: settings,
 		AppStopped: appStopped,
@@ -222,7 +236,7 @@ func runSpringbootExport(cmd *cobra.Command, _ []string) error {
 	}
 	counted := &countingWriter{w: dest}
 	fmt.Println("Writing the bundle...")
-	err = writeBundle(counted, m, tmp, filesPath, dumpPath, volumes)
+	err = writeBundle(counted, m, tmp, filesPath, dumpPath, rolesPath, volumes)
 	if outFile != nil {
 		if cerr := outFile.Close(); err == nil {
 			err = cerr
@@ -242,6 +256,9 @@ func runSpringbootExport(cmd *cobra.Command, _ []string) error {
 	fmt.Printf("\n✓ Exported %s to %s (%s):\n", cfg.Name, where, humanBytes(counted.n))
 	fmt.Printf("  - files:    %s\n", strings.Join(roots, ", "))
 	fmt.Printf("  - database: %s (PostgreSQL %d)\n", db, bundle.MajorOf(version))
+	if len(roles) > 0 {
+		fmt.Printf("  - roles:    %s, besides %s\n", strings.Join(roles, ", "), user)
+	}
 	if len(volumes) > 0 {
 		fmt.Printf("  - volumes:  %s\n", strings.Join(volumes, ", "))
 	}
@@ -399,13 +416,18 @@ func writeFilesTar(dst, dir string, roots []string) error {
 	return nil
 }
 
-func writeBundle(w io.Writer, m bundle.Manifest, tmp, filesPath, dumpPath string, volumes []string) error {
+func writeBundle(w io.Writer, m bundle.Manifest, tmp, filesPath, dumpPath, rolesPath string, volumes []string) error {
 	bw := bundle.NewWriter(w)
 	if err := bw.AddFile(bundle.FilesEntry, filesPath); err != nil {
 		return err
 	}
 	if err := bw.AddFile(bundle.DatabaseEntry, dumpPath); err != nil {
 		return err
+	}
+	if rolesPath != "" {
+		if err := bw.AddFile(bundle.RolesEntry, rolesPath); err != nil {
+			return err
+		}
 	}
 	for _, key := range volumes {
 		if err := bw.AddFile(bundle.VolumeEntry(key), filepath.Join(tmp, filepath.FromSlash(bundle.VolumeEntry(key)))); err != nil {

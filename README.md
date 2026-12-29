@@ -1154,6 +1154,10 @@ up from it on another server, before DNS points there:
 - a dump of the database, loaded into the new server's database before the
   app ever starts there. Every table has to come out with the rows the dump
   has, or the import stops.
+- the database server's other roles, such as one the app's migrations
+  create for row-level security, with their passwords and memberships.
+  Tables keep their owners. The new server's own `POSTGRES_USER` is left as
+  the image made it from the env file.
 - the volumes besides the database's: the TLS certificates (so the site
   needn't wait for new ones) and any uploads. The old nightly backups stay
   behind.
@@ -1251,9 +1255,11 @@ volume.
 
 What it does not do:
 
-- **A cluster with other databases or roles** is refused rather than
-  half-migrated. Only `POSTGRES_DB`, owned by `POSTGRES_USER`, is moved, so
-  tables someone put in the `postgres` database are refused too.
+- **A cluster with other databases** is refused rather than half-migrated.
+  Only `POSTGRES_DB` is moved, so tables someone put in the `postgres`
+  database are refused too. Other roles go along (`pg_dumpall
+  --roles-only`, kept beside the dump as `…-roles.sql`), and tables keep
+  their owners.
 - **Settings made with `ALTER DATABASE` or `ALTER ROLE ... SET`** are not in
   a dump of one database. The command lists them, before and after, to set
   again by hand.

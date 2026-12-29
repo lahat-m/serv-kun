@@ -314,8 +314,18 @@ func runSpringbootImport(cmd *cobra.Command, _ []string) error {
 			}
 		}
 	}
+	if len(db.Roles) > 0 {
+		script, err := os.ReadFile(filepath.Join(tmp, bundle.RolesEntry))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Creating the roles %s...\n", strings.Join(db.Roles, ", "))
+		if err := restoreRoles(cid, user, name, script); err != nil {
+			return err
+		}
+	}
 	fmt.Printf("Loading database %s...\n", name)
-	if err := restoreDump(cid, user, name, dump); err != nil {
+	if err := restoreDump(cid, user, name, dump, len(db.Roles) > 0); err != nil {
 		return err
 	}
 	rows, err := checkRestored(cid, user, name, dump)
@@ -393,17 +403,17 @@ func runSpringbootImport(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// restoreDump loads the custom-format dump at path into db, owned by user,
-// all of it or — on the first error — none of it.
-func restoreDump(container, user, db, path string) error {
+// restoreDump loads the custom-format dump at path into db — all of it or, on
+// the first error, none of it — as user, who owns all of it unless the roles
+// were carried over.
+func restoreDump(container, user, db, path string, rolesCarried bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	var stderr bytes.Buffer
-	c := exec.Command("docker", "exec", "-i", container, "pg_restore", "-U", user, "-d", db,
-		"--no-owner", "--exit-on-error", "--single-transaction")
+	c := exec.Command("docker", append([]string{"exec", "-i", container}, restoreArgs(user, db, rolesCarried)...)...)
 	c.Stdin, c.Stdout, c.Stderr = f, io.Discard, &stderr
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("pg_restore: %w\n%s", err, stderr.String())

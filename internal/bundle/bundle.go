@@ -40,12 +40,15 @@ const (
 	ManifestEntry = "manifest.json"
 	FilesEntry    = "files.tar"
 	DatabaseEntry = "database.dump"
+	// RolesEntry is pg_dumpall --roles-only of the source cluster, there when
+	// it has roles besides the database's owner.
+	RolesEntry = "roles.sql"
 )
 
 // VolumeEntry is the entry holding compose volume key's contents.
 func VolumeEntry(key string) string { return "volumes/" + key + ".tar" }
 
-var entryName = regexp.MustCompile(`^(manifest\.json|files\.tar|database\.dump|volumes/[A-Za-z0-9][A-Za-z0-9_.-]*\.tar)$`)
+var entryName = regexp.MustCompile(`^(manifest\.json|files\.tar|database\.dump|roles\.sql|volumes/[A-Za-z0-9][A-Za-z0-9_.-]*\.tar)$`)
 
 // Manifest describes a bundle.
 type Manifest struct {
@@ -82,6 +85,8 @@ type Database struct {
 	Name    string `json:"name"`
 	// ServerVersionNum is the source's server_version_num, such as 180001.
 	ServerVersionNum int `json:"server_version_num"`
+	// Roles are the cluster's roles besides User, which RolesEntry creates.
+	Roles []string `json:"roles,omitempty"`
 }
 
 // NewID returns a random bundle ID.
@@ -230,6 +235,9 @@ func Read(r io.Reader, dir string) (Manifest, error) {
 	if m.Database != nil {
 		if _, ok := sums[DatabaseEntry]; !ok {
 			return m, errors.New("the bundle names a database but holds no dump")
+		}
+		if _, ok := sums[RolesEntry]; ok != (len(m.Database.Roles) > 0) {
+			return m, errors.New("the bundle's roles and its manifest don't agree")
 		}
 	}
 	for _, v := range m.Volumes {
