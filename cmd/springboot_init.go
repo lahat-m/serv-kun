@@ -8,7 +8,9 @@ import (
 
 	survey "github.com/AlecAivazis/survey/v2"
 	"github.com/lahat-m/serv-kun/internal/compose"
+	"github.com/lahat-m/serv-kun/internal/pgguard"
 	"github.com/lahat-m/serv-kun/internal/scaffold"
+	"github.com/lahat-m/serv-kun/internal/standard"
 	"github.com/spf13/cobra"
 )
 
@@ -66,24 +68,39 @@ func runSpringbootInit(cmd *cobra.Command, _ []string) error {
 	// Keep the data volume an already-deployed compose file uses: stacks
 	// scaffolded before pgdata became the default call it postgres-data, and
 	// regenerating under the new key would start them on an empty volume.
+	// The postgres image likewise: a newer major can't read the data.
+	// Either is moved to the standard by postgres-upgrade, which carries the
+	// data across.
 	dataVolume := scaffold.DefaultDataVolume
+	postgresImage := standard.PostgresImage
 	if existing, err := os.ReadFile(filepath.Join(proj.Dir, scaffold.ComposeFile)); err == nil {
 		if v := scaffold.ExistingDataVolume(string(existing)); v != "" {
 			dataVolume = v
 		}
+		if img := scaffold.ExistingPostgresImage(string(existing)); img != "" && standard.PostgresBehind(pgguard.MajorFromTag(img)) {
+			postgresImage = img
+		}
+	}
+	if dataVolume != standard.DataVolume || postgresImage != standard.PostgresImage {
+		fmt.Printf("Keeping the database as the existing compose file runs it (%s, on the volume %s): changing\n",
+			postgresImage, dataVolume)
+		fmt.Printf("either here would start it empty. To move it to the standard, %s on %s, run on the\n",
+			standard.PostgresImage, standard.DataVolume)
+		fmt.Printf("server once this is deployed: %s\n\n", standard.PostgresUpgrade())
 	}
 
 	files, err := scaffold.Generate(scaffold.Params{
-		AppName:      answers.AppName,
-		AppPort:      answers.AppPort,
-		MaxBodySize:  answers.MaxBodySize,
-		IncludeCerts: includeCerts,
-		ProjectName:  projectName,
-		ImageBuild:   build.ImageBuild,
-		BuildTool:    build.BuildTool,
-		JavaVersion:  build.JavaVersion,
-		NodeBuild:    build.NodeBuild,
-		DataVolume:   dataVolume,
+		AppName:       answers.AppName,
+		AppPort:       answers.AppPort,
+		MaxBodySize:   answers.MaxBodySize,
+		IncludeCerts:  includeCerts,
+		ProjectName:   projectName,
+		ImageBuild:    build.ImageBuild,
+		BuildTool:     build.BuildTool,
+		JavaVersion:   build.JavaVersion,
+		NodeBuild:     build.NodeBuild,
+		DataVolume:    dataVolume,
+		PostgresImage: postgresImage,
 	})
 	if err != nil {
 		return err

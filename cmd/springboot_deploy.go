@@ -141,6 +141,9 @@ func runSpringbootDeploy(cmd *cobra.Command, _ []string) error {
 	err = healthcheck.WaitHealthy(healthURL, deployHealthTimeout, deployHealthInterval)
 	if err == nil {
 		fmt.Println("\n✓ Deployed and healthy")
+		if cfg, err := composeConfig(proj); err == nil {
+			printStandardNotes(cfg)
+		}
 		return nil
 	}
 

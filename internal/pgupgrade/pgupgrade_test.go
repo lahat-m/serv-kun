@@ -191,3 +191,50 @@ func TestCleanupFor(t *testing.T) {
 		}
 	}
 }
+
+func TestRenameDataVolume(t *testing.T) {
+	in := `services:
+  postgres:
+    image: postgres:18-alpine
+    volumes:
+      - postgres-data:/var/lib/postgresql
+  backup:
+    image: postgres:18-alpine
+    volumes:
+      - postgres-backups:/backups
+
+volumes:
+  postgres-data:
+    driver: local   # the database
+  postgres-backups:
+    driver: local
+
+networks:
+  internal:
+`
+	out, err := RenameDataVolume(in, "postgres-data", "pgdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.NewReplacer(
+		"      - postgres-data:/var/lib/postgresql", "      - pgdata:/var/lib/postgresql",
+		"  postgres-data:\n    driver: local   # the database", "  pgdata:\n    driver: local   # the database",
+	).Replace(in)
+	if out != want {
+		t.Errorf("got\n%s\nwant\n%s", out, want)
+	}
+
+	// Each refusal leaves the file as it was.
+	for name, c := range map[string]struct{ compose, from string }{
+		"no mount line":      {strings.Replace(in, "postgres-data:/var/lib/postgresql", "./data:/var/lib/postgresql", 1), "postgres-data"},
+		"pgdata declared":    {strings.Replace(in, "  postgres-backups:\n    driver", "  pgdata:\n  postgres-backups:\n    driver", 1), "postgres-data"},
+		"not declared":       {strings.Replace(in, "  postgres-data:\n    driver: local   # the database\n", "", 1), "postgres-data"},
+		"mounted twice":      {strings.Replace(in, "postgres-backups:/backups", "postgres-data:/var/lib/postgresql", 1), "postgres-data"},
+		"no volumes section": {in[:strings.Index(in, "volumes:\n  postgres-data")], "postgres-data"},
+	} {
+		got, err := RenameDataVolume(c.compose, c.from, "pgdata")
+		if err == nil || got != c.compose {
+			t.Errorf("%s: err = %v, file changed: %v", name, err, got != c.compose)
+		}
+	}
+}

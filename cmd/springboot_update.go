@@ -13,6 +13,7 @@ import (
 
 	"github.com/lahat-m/serv-kun/internal/autoupdate"
 	"github.com/lahat-m/serv-kun/internal/compose"
+	"github.com/lahat-m/serv-kun/internal/standard"
 	"github.com/lahat-m/serv-kun/internal/system"
 	"github.com/spf13/cobra"
 )
@@ -24,7 +25,7 @@ var springbootUpdateCmd = &cobra.Command{
 certbot and anything else the compose file runs — and recreate the containers
 whose image changed. A night with no new patches changes nothing.
 
-A floating tag such as postgres:18-alpine or nginx:stable-alpine receives
+A tag such as postgres:19-alpine or nginx:1.31-alpine keeps receiving
 security fixes, but a server only gets them by pulling it again; deploy pulls
 the app alone, so without this the rest of the stack stays on whatever setup
 first downloaded.
@@ -32,8 +33,11 @@ first downloaded.
 The app is left out on purpose: it is updated by ` + "`springboot deploy`" + `,
 which health-checks the new image and rolls back if it fails.
 
-Postgres stays on the major version its tag names (18 in postgres:18-alpine),
+Postgres stays on the major version its tag names (19 in postgres:19-alpine),
 so only patch releases arrive, which need no migration.
+
+It also says where the stack is behind serv-kun's standard (` + standard.PostgresImage + ` on the
+` + standard.DataVolume + ` volume, ` + standard.NginxImage + `), and what moves it there.
 
 An image that is still old right after a fresh pull comes from a tag that
 has stopped being updated, and is reported with a tag that hasn't.
@@ -124,6 +128,7 @@ func runSpringbootUpdate(cmd *cobra.Command, _ []string) error {
 	}
 
 	warnStaleImages(cfg, services)
+	printStandardNotes(cfg)
 	refreshEdge()
 
 	// Fail the run, so a held-back database shows in `systemctl --failed`

@@ -373,7 +373,7 @@ sudo serv-kun springboot logs     # tail the app logs
 sudo serv-kun springboot deploy   # manual redeploy, with automatic rollback
 sudo serv-kun springboot update   # pull patched nginx/postgres/certbot now (also runs nightly)
 sudo serv-kun springboot tls      # reissue the certificate, without re-running setup
-sudo serv-kun springboot postgres-upgrade --to 19   # new Postgres major version, data carried over
+sudo serv-kun springboot postgres-upgrade --to 19   # new Postgres major version (and the pgdata volume), data carried over
 sudo serv-kun springboot edge     # share the server with other sites (see below)
 sudo serv-kun springboot export   # move the stack to another server, with import (see below)
 ```
@@ -1043,16 +1043,16 @@ sudo serv-kun springboot update --schedule  # do it every night at 03:30
 ```
 
 Deploy updates the app. Everything else in the stack — nginx, postgres,
-certbot — runs whatever image setup first pulled, and a floating tag such as
-`postgres:18-alpine` only delivers its security fixes to a server that pulls
+certbot — runs whatever image setup first pulled, and a tag such as
+`postgres:19-alpine` only delivers its security fixes to a server that pulls
 it again. `update` pulls every service except the app and recreates the
 containers whose image changed; a night with nothing new changes nothing.
 
 - **The app is left out.** It goes through `deploy`, which health-checks the
   new image and rolls back if it fails.
-- **Postgres stays on its major version.** `postgres:18-alpine` receives 18.x
-  patch releases, which need no migration. Moving to 19 is a dump and
-  restore, and never happens on its own.
+- **Postgres stays on its major version.** `postgres:19-alpine` receives 19.x
+  patch releases, which need no migration. Moving to a newer major is a dump
+  and restore, and never happens on its own.
 - **A changed database is held back.** If the compose file has meanwhile
   moved Postgres to a new major version or a different data volume — edited
   by hand, or merged from a dependency bot's pull request — `update` leaves
@@ -1065,9 +1065,30 @@ containers whose image changed; a night with nothing new changes nothing.
 - **Frozen tags are named.** An image that is still old right after a fresh
   pull comes from a tag nobody rebuilds any more, and pulling it nightly
   changes nothing. `nginx:1.27-alpine` is the example that matters: it was
-  last rebuilt in April 2025, and stacks scaffolded before v1.5.2 pin it.
-  `update` reports such an image with a tag that is maintained
-  (`nginx:stable-alpine`), which `springboot init` now uses.
+  last rebuilt in April 2025. `update` reports such an image with the
+  standard tag to use instead.
+
+`update`, `deploy` and `status` also say where a stack is behind the
+standard below, and what moves it there.
+
+### The standard
+
+What `springboot init` scaffolds, what the front proxy runs, and what the
+other commands hold existing stacks up against:
+
+| | Standard | An existing stack gets there with |
+|---|---|---|
+| PostgreSQL | `postgres:19-alpine`, the database and its backup loop | `springboot postgres-upgrade --to 19` |
+| Its data volume | `pgdata` (`<project>_pgdata`) | the same `postgres-upgrade`, which moves the data there |
+| nginx | `nginx:1.31-alpine`, the newest branch | the image line in the repository's compose file; the nightly `update` pulls it |
+
+Running `init` again over a stack that is behind keeps its PostgreSQL
+version and data volume as they are: either changed in the file alone
+starts the database empty. It says to run `postgres-upgrade` instead.
+
+nginx's tag for a branch is rebuilt with fixes until the next branch
+replaces it. When that happens, `update` reports the frozen tag, and the
+next serv-kun names the newer branch as the standard.
 
 `setup` schedules the nightly run itself, as a systemd timer named after the
 compose project (`serv-kun-update-<project>.timer`). See what it did with
@@ -1201,6 +1222,13 @@ It checks everything it can before stopping anything, then:
    server), recreates the database on the new version, and brings the stack
    back.
 
+A database on a volume of another name — `postgres-data`, in stacks
+scaffolded before v1.5.5 — moves to `pgdata`, the standard, on the way: the
+new cluster is built on the new volume and the compose file's mount and
+volume are renamed with the image. The old volume is left as it is, and
+going back is putting the compose file back. `--keep-volume` leaves the
+database where it is.
+
 If a step fails, the stack is put back on the old version. The old data
 files are never written to: going back later is a matter of the old image
 tag. The command prints how to reclaim their space once you're satisfied.
@@ -1212,9 +1240,11 @@ or rolls back. If it is killed outright, its temporary PostgreSQL container
 keeps running, and those commands refuse to start the stack until it is
 stopped. Running `postgres-upgrade` again stops it first.
 
-Commit the same image change in the repository, or the next pull of the
-compose file reverts it. If the compose file already names the new version,
-for example because you pulled that change first, run it without `--to`.
+Commit the same change in the repository — the image, and the volume when
+it moved — or the next pull of the compose file reverts it, and the
+database guard then holds the database back. If the compose file already
+names the new version (and `pgdata`), for example because you pulled that
+change first, run it without `--to`.
 That also works when the stack is down, for instance after
 `springboot clean` kept the volumes: the data to migrate is found on the
 volume.

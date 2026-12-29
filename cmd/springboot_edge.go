@@ -723,6 +723,16 @@ func refreshEdge() {
 	if err != nil {
 		return
 	}
+	// The proxy's compose file as this serv-kun writes it: an edge set up by
+	// an older one keeps the image that was the standard then.
+	composePath := filepath.Join(edge.Dir, "docker-compose.yml")
+	if live, ok := readFileIfExists(composePath); ok && string(live) != edge.ComposeFile() {
+		if err := os.WriteFile(composePath, []byte(edge.ComposeFile()), 0o644); err != nil {
+			fmt.Printf("! %v\n", err)
+		} else {
+			fmt.Printf("\nMoving the front proxy to %s...\n", edge.Image)
+		}
+	}
 	ep := edgeProject()
 	if out, err := ep.Output("pull", "--quiet"); err != nil {
 		fmt.Printf("! pull the front proxy's image: %v\n%s\n", err, out)

@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/lahat-m/serv-kun/internal/standard"
 )
 
 func testParams() Params {
@@ -185,15 +187,52 @@ func TestComposeInfraImagesUseMaintainedTags(t *testing.T) {
 	}
 	compose := fileContent(t, files, "docker-compose.prod.yml")
 
-	pinnedNginx := regexp.MustCompile(`image:\s*nginx:\d+\.\d+`)
-	if m := pinnedNginx.FindString(compose); m != "" {
-		t.Errorf("compose pins an nginx minor (%s); use nginx:stable-alpine", m)
+	// The standard nginx branch — the newest, whose tag is rebuilt with fixes.
+	if !strings.Contains(compose, "    image: "+standard.NginxImage+"\n") {
+		t.Errorf("compose doesn't run %s\n---\n%s", standard.NginxImage, compose)
 	}
 	// postgres keeps its major pinned — a major bump is a data migration —
-	// but must not pin a minor, or patch releases never arrive.
+	// but must not pin a minor, or patch releases never arrive. The database
+	// and its backup loop run the same one: pg_dump refuses a newer server.
+	if n := strings.Count(compose, "    image: "+standard.PostgresImage+"\n"); n != 2 {
+		t.Errorf("compose runs %s on %d services, want the database and backup", standard.PostgresImage, n)
+	}
 	pinnedPostgres := regexp.MustCompile(`image:\s*postgres:\d+\.\d+`)
 	if m := pinnedPostgres.FindString(compose); m != "" {
-		t.Errorf("compose pins a postgres minor (%s); pin the major only, e.g. postgres:18-alpine", m)
+		t.Errorf("compose pins a postgres minor (%s); pin the major only, e.g. %s", m, standard.PostgresImage)
+	}
+}
+
+// Regenerating a compose file whose database is on an older major must keep
+// it: the new major can't read the data, and moving it is postgres-upgrade's.
+func TestComposeKeepsAnExistingPostgresImage(t *testing.T) {
+	p := testParams()
+	p.PostgresImage = "postgres:18-alpine"
+	files, err := Generate(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := files[0].Content
+	if n := strings.Count(compose, "    image: postgres:18-alpine\n"); n != 2 {
+		t.Errorf("postgres:18-alpine on %d services, want 2\n---\n%s", n, compose)
+	}
+	if strings.Contains(compose, standard.PostgresImage) {
+		t.Errorf("compose names %s as well", standard.PostgresImage)
+	}
+}
+
+func TestExistingPostgresImage(t *testing.T) {
+	for in, want := range map[string]string{
+		"    image: postgres:18-alpine\n":            "postgres:18-alpine",
+		"    image: \"postgres:17\"   # pinned\n":    "postgres:17",
+		"    image: docker.io/library/postgres:16\n": "docker.io/library/postgres:16",
+		"    image: postgres\n":                      "postgres",
+		"    image: postgrest/postgrest:v12\n":       "",
+		"    image: nginx:1.31-alpine\n":             "",
+	} {
+		if got := ExistingPostgresImage(in); got != want {
+			t.Errorf("ExistingPostgresImage(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

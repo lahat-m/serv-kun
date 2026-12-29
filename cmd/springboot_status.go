@@ -46,5 +46,8 @@ func runSpringbootStatus(cmd *cobra.Command, _ []string) error {
 	} else {
 		fmt.Printf("✗ %s → %d\n", healthURL, resp.StatusCode)
 	}
+	if cfg, err := composeConfig(proj); err == nil {
+		printStandardNotes(cfg)
+	}
 	return nil
 }

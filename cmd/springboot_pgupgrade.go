@@ -23,6 +23,7 @@ import (
 	"github.com/lahat-m/serv-kun/internal/healthcheck"
 	"github.com/lahat-m/serv-kun/internal/pgguard"
 	"github.com/lahat-m/serv-kun/internal/pgupgrade"
+	"github.com/lahat-m/serv-kun/internal/standard"
 	"github.com/lahat-m/serv-kun/internal/system"
 	"github.com/spf13/cobra"
 )
@@ -74,6 +75,7 @@ func init() {
 	f.String("from", "", "major version of the data to migrate, when the volume holds clusters of more than one")
 	f.String("service", "", "the database's compose service (default: the one running the postgres server)")
 	f.BoolP("yes", "y", false, "don't ask before taking the stack down")
+	f.Bool("keep-volume", false, "leave the database on its volume, rather than moving it to "+standard.DataVolume+", the standard")
 }
 
 const (
@@ -188,6 +190,44 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 			target.image, target.pgdata, svc, pgguard.DataRoot, pgguard.DataRoot, pgguard.DataRoot)
 	}
 
+	// ── The standard data volume ────────────────────────────────────────
+	// A database on a volume of another name moves to the standard one on
+	// the way: its data is dumped and loaded either way, and the old volume
+	// is left as it is, for going back.
+	volumeKey := dataVolumeKey(cfg, svc, target.dataMount.Target)
+	renamedFrom := ""
+	if keep, _ := cmd.Flags().GetBool("keep-volume"); !keep && !target.dataMount.Bind && volumeKey != "" && volumeKey != standard.DataVolume {
+		why := volumeRenameBlocked(cfg, svc, volumeKey)
+		if why == "" {
+			if oldCompose == nil {
+				if oldCompose, err = os.ReadFile(composePath); err != nil {
+					return err
+				}
+			}
+			text := string(oldCompose)
+			if newCompose != nil {
+				text = string(newCompose)
+			}
+			if out, err := pgupgrade.RenameDataVolume(text, volumeKey, standard.DataVolume); err != nil {
+				why = fmt.Sprintf("%v in %s", err, proj.File)
+			} else {
+				newCompose = []byte(out)
+				renamedFrom, volumeKey = volumeKey, standard.DataVolume
+				name := cfg.Name + "_" + standard.DataVolume
+				for i, m := range target.mounts {
+					if m == target.dataMount {
+						target.mounts[i].Source = name
+					}
+				}
+				target.dataMount.Source = name
+			}
+		}
+		if why != "" {
+			fmt.Printf("! The database stays on the volume %s rather than moving to %s, the standard: %s\n",
+				volumeKey, standard.DataVolume, why)
+		}
+	}
+
 	// ── Where the data is ───────────────────────────────────────────────
 	source, err := findSource(proj, cfg, svc, target, fromFlag)
 	if err != nil {
@@ -232,6 +272,10 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 	if editCompose {
 		fmt.Printf("  - %s: %s → %s\n", proj.File, plannedRef, target.image)
 	}
+	if renamedFrom != "" {
+		fmt.Printf("  - %s: the volume %s → %s, the standard (%s is left as it is)\n",
+			proj.File, renamedFrom, standard.DataVolume, source.dataMount.Source)
+	}
 	if occupied {
 		fmt.Printf("  - %s already holds a PostgreSQL %s cluster — it is moved aside to %s, not deleted\n"+
 			"    (anything written to it is not migrated: the data comes from %s)\n",
@@ -253,7 +297,7 @@ func runPostgresUpgrade(cmd *cobra.Command, _ []string) error {
 		proj: proj, svc: svc, user: user, db: db, project: cfg.Name, stamp: stamp, fromRef: plannedRef,
 		source: source, target: target, dumpPath: dumpPath,
 		composePath: composePath, oldCompose: oldCompose, newCompose: newCompose,
-		occupied: occupied, env: serviceEnv(spec),
+		occupied: occupied, env: serviceEnv(spec), renamedFrom: renamedFrom, volumeKey: volumeKey,
 	}
 	return u.run()
 }
@@ -271,11 +315,14 @@ type pgUpgrade struct {
 	oldCompose     []byte
 	newCompose     []byte
 	occupied       bool
-	settings       []string // ALTER DATABASE/ROLE ... SET, not carried over
-	wasRunning     []string
-	pinnedSource   string
-	before         pgupgrade.Counts
-	movedAside     string
+	// renamedFrom is the volume key the data moved off to standard.DataVolume,
+	// "" when it stays on its volume; volumeKey is the new cluster's.
+	renamedFrom, volumeKey string
+	settings               []string // ALTER DATABASE/ROLE ... SET, not carried over
+	wasRunning             []string
+	pinnedSource           string
+	before                 pgupgrade.Counts
+	movedAside             string
 	// How far it got, for fail() to undo.
 	builtTarget         bool
 	composeWritten      bool
@@ -513,6 +560,32 @@ UNION ALL SELECT 'role ' || rolname FROM pg_roles WHERE rolname !~ '^pg_' AND ro
 	return strings.Split(out, "\n"), nil
 }
 
+// volumeRenameBlocked says why the data volume key can't move to the
+// standard name, "" when it can.
+func volumeRenameBlocked(cfg stackConfig, svc, key string) string {
+	vol, ok := cfg.Volumes[key]
+	if !ok || vol.External {
+		return "the compose file doesn't declare it as a volume of its own"
+	}
+	if vol.Name != cfg.Name+"_"+key {
+		return fmt.Sprintf("the compose file names it %s", vol.Name)
+	}
+	if _, ok := cfg.Volumes[standard.DataVolume]; ok {
+		return fmt.Sprintf("the compose file declares a volume %s already", standard.DataVolume)
+	}
+	for _, name := range sortedServiceNames(cfg) {
+		if name == svc {
+			continue
+		}
+		for _, v := range cfg.Services[name].Volumes {
+			if v.Type == "volume" && v.Source == key {
+				return fmt.Sprintf("%s mounts it too", name)
+			}
+		}
+	}
+	return ""
+}
+
 // userRelationsQuery lists tables, views and sequences someone created, as
 // opposed to the system's and those an extension brought.
 const userRelationsQuery = `SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -563,6 +636,15 @@ func (u *pgUpgrade) build() error {
 	fmt.Fprintf(envFile, "PGDATA=%s\n", pgdata)
 	if err := envFile.Close(); err != nil {
 		return err
+	}
+
+	// A volume the compose file names but that doesn't exist yet — pgdata,
+	// when the data moves there — is made the way compose would, or compose
+	// warns from now on that it didn't make it.
+	if m := u.target.dataMount; !m.Bind && u.volumeKey != "" && !volumeExists(m.Source) {
+		if err := createComposeVolume(m.Source, u.project, u.volumeKey); err != nil {
+			return err
+		}
 	}
 
 	name := "serv-kun-pgupgrade-new-" + u.project
@@ -788,9 +870,15 @@ func (u *pgUpgrade) summary() {
 		fmt.Println()
 	}
 	if u.composeWritten {
-		fmt.Printf("Commit the same change to %s in the repository (%s → %s on every postgres image),\n",
-			u.proj.File, u.fromRef, u.target.image)
-		fmt.Println("or the next pull of the compose file puts the old tag back.")
+		change := fmt.Sprintf("%s → %s on every postgres image", u.fromRef, u.target.image)
+		if u.fromRef == u.target.image {
+			change = ""
+		}
+		if u.renamedFrom != "" {
+			change = strings.TrimPrefix(change+fmt.Sprintf(", and the volume %s → %s", u.renamedFrom, standard.DataVolume), ", and ")
+		}
+		fmt.Printf("Commit the same change to %s in the repository (%s),\n", u.proj.File, change)
+		fmt.Println("or the next pull of the compose file puts the old one back.")
 		fmt.Println()
 	}
 	fmt.Println("Going back: put the compose file's postgres service back as it was (image, and data mount if you")
@@ -799,7 +887,11 @@ func (u *pgUpgrade) summary() {
 	fmt.Println("Anything written since the upgrade stays behind on the new version.")
 	fmt.Println()
 	fmt.Println("Once you're sure, reclaim the space the old version holds:")
-	switch pgupgrade.CleanupFor(u.source.dataMount, u.source.dataRel, u.target.dataMount, u.target.dataRel) {
+	cleanup := pgupgrade.CleanupFor(u.source.dataMount, u.source.dataRel, u.target.dataMount, u.target.dataRel)
+	if u.renamedFrom != "" {
+		cleanup = pgupgrade.CleanupVolume // nothing mounts the old volume any more
+	}
+	switch cleanup {
 	case pgupgrade.CleanupVolume:
 		fmt.Printf("  sudo docker volume rm %s\n", u.source.dataMount.Source)
 	case pgupgrade.CleanupByHand:

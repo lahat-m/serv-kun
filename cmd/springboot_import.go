@@ -480,10 +480,8 @@ func volumeHasData(name, image string) (bool, error) {
 // replace.
 func restoreVolume(name, key, project, image, src string, replace bool) error {
 	if !volumeExists(name) {
-		if out, err := exec.Command("docker", "volume", "create",
-			"--label", "com.docker.compose.project="+project,
-			"--label", "com.docker.compose.volume="+key, name).CombinedOutput(); err != nil {
-			return fmt.Errorf("create volume %s: %w\n%s", name, err, out)
+		if err := createComposeVolume(name, project, key); err != nil {
+			return err
 		}
 	}
 	f, err := os.Open(src)
@@ -501,6 +499,17 @@ func restoreVolume(name, key, project, image, src string, replace bool) error {
 	c.Stdin, c.Stderr = f, &stderr
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("fill volume %s: %w\n%s", name, err, stderr.String())
+	}
+	return nil
+}
+
+// createComposeVolume creates volume name — key of compose project — with
+// the labels compose gives its own, so compose takes it as its own.
+func createComposeVolume(name, project, key string) error {
+	if out, err := exec.Command("docker", "volume", "create",
+		"--label", "com.docker.compose.project="+project,
+		"--label", "com.docker.compose.volume="+key, name).CombinedOutput(); err != nil {
+		return fmt.Errorf("create volume %s: %w\n%s", name, err, out)
 	}
 	return nil
 }

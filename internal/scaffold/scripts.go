@@ -5,7 +5,7 @@ package scaffold
 // BACKUP_KEEP_DAYS), so nothing here is project-specific.
 const BackupScript = `#!/bin/sh
 # Nightly pg_dump loop for the "backup" sidecar in docker-compose.prod.yml.
-# Runs inside the same postgres:18-alpine image as the DB, so pg_dump always
+# Runs inside the same postgres image as the DB, so pg_dump always
 # matches the server version. Dumps go to the postgres-backups volume; sync
 # them offsite periodically if you want protection against losing the VPS
 # itself, not just app-level mistakes.

@@ -270,3 +270,63 @@ func Older(a, b string) bool {
 	}
 	return x < y
 }
+
+// RenameDataVolume points compose's database at the volume key to instead of
+// from: the short-syntax line mounting from at the Postgres data directory,
+// and from's key under the top-level volumes:, which keeps what is set under
+// it. Each has to be there once, and to not at all, or compose comes back
+// unchanged with an error saying which.
+func RenameDataVolume(compose, from, to string) (string, error) {
+	mount := regexp.MustCompile(`(?m)^([ \t]*-[ \t]*["']?)` + regexp.QuoteMeta(from) +
+		`(:/var/lib/postgresql(?:/data)?/?(?::[a-z,]+)?["']?[ \t]*(?:#.*)?)$`)
+	if n := len(mount.FindAllStringIndex(compose, -1)); n != 1 {
+		return compose, fmt.Errorf("found %d lines mounting %s at the database's directory, not one", n, from)
+	}
+
+	lines := strings.Split(compose, "\n")
+	section := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, "volumes:") && strings.TrimSpace(strings.SplitN(strings.TrimPrefix(l, "volumes:"), "#", 2)[0]) == "" {
+			section = i
+		}
+	}
+	if section < 0 {
+		return compose, fmt.Errorf("no top-level volumes: declares %s", from)
+	}
+	indent, at := "", -1
+	for i := section + 1; i < len(lines); i++ {
+		l := lines[i]
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		if l[0] != ' ' && l[0] != '\t' {
+			break // the next top-level key
+		}
+		ind := l[:len(l)-len(strings.TrimLeft(l, " \t"))]
+		if indent == "" {
+			indent = ind
+		}
+		if ind != indent {
+			continue // a volume's own settings
+		}
+		key := strings.Trim(strings.SplitN(t, ":", 2)[0], `"'`)
+		switch key {
+		case to:
+			return compose, fmt.Errorf("the top-level volumes: declares %s already", to)
+		case from:
+			if at >= 0 {
+				return compose, fmt.Errorf("the top-level volumes: declares %s twice", from)
+			}
+			at = i
+		}
+	}
+	if at < 0 {
+		return compose, fmt.Errorf("the top-level volumes: doesn't declare %s", from)
+	}
+	t := strings.TrimLeft(lines[at], " \t")
+	lines[at] = indent + to + t[strings.Index(t, ":"):]
+
+	out := strings.Join(lines, "\n")
+	return mount.ReplaceAllString(out, "${1}"+to+"${2}"), nil
+}

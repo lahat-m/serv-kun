@@ -18,6 +18,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/lahat-m/serv-kun/internal/standard"
 )
 
 const (
@@ -237,18 +239,14 @@ func Stale(created, now time.Time) bool {
 // a data migration, never a tag swap.
 func Replacement(image string) string {
 	name, _, _ := strings.Cut(image, "@")
-	tag := ""
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
-		name, tag = name[:i], name[i+1:]
+		name = name[:i]
 	}
 	switch strings.TrimPrefix(strings.TrimPrefix(name, "docker.io/"), "library/") {
 	case "nginx":
-		// stable is the branch nginx supports with fixes; a pinned minor
-		// such as 1.27 stops being rebuilt once its branch closes.
-		if strings.Contains(tag, "alpine") {
-			return "nginx:stable-alpine"
-		}
-		return "nginx:stable"
+		// A branch's tag stops being rebuilt once the next replaces it, as
+		// 1.27's did: move to the standard one, the newest.
+		return standard.NginxFor(image)
 	case "certbot/certbot":
 		return "certbot/certbot:latest"
 	}

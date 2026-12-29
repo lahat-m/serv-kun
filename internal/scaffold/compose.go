@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"regexp"
 	"text/template"
+
+	"github.com/lahat-m/serv-kun/internal/standard"
 )
 
 // Params describes the project-specific values scaffolded files are
@@ -19,11 +21,28 @@ type Params struct {
 	JavaVersion  string     // Java major version, e.g. "21"; needed unless ImageBuild is BuildOwnDockerfile
 	NodeBuild    bool       // the build downloads Node (frontend plugin): the Dockerfile build stage needs libatomic
 	DataVolume   string     // volume key Postgres keeps its data on; empty means DefaultDataVolume
+	// PostgresImage is the image the database and its backup loop run;
+	// empty means standard.PostgresImage.
+	PostgresImage string
 }
 
 // DefaultDataVolume is the volume key a new stack keeps its database on, so
 // the volume is <project>_pgdata.
-const DefaultDataVolume = "pgdata"
+const DefaultDataVolume = standard.DataVolume
+
+// existingPostgresImage matches an image: line naming the postgres image.
+var existingPostgresImage = regexp.MustCompile(`(?m)^[ \t]*image:[ \t]*["']?((?:docker\.io/)?(?:library/)?postgres(?::[^"'\s#]+)?)["']?[ \t]*(?:#.*)?$`)
+
+// ExistingPostgresImage returns the postgres image an existing compose file
+// runs, or "". Regenerating the file must keep it: the major version decides
+// the data's on-disk format, and moving to a newer one is a migration
+// (springboot postgres-upgrade), not a tag swap.
+func ExistingPostgresImage(compose string) string {
+	if m := existingPostgresImage.FindStringSubmatch(compose); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // existingDataVolume matches the short-syntax volume line that mounts a named
 // volume at the Postgres data directory, in either image layout.
@@ -93,7 +112,7 @@ services:
       - internal
 
   postgres:
-    image: postgres:18-alpine
+    image: {{.PostgresImage}}
     container_name: {{.AppName}}-db
     restart: unless-stopped
     environment:
@@ -111,7 +130,7 @@ services:
       - internal
 
   backup:
-    image: postgres:18-alpine
+    image: {{.PostgresImage}}
     container_name: {{.AppName}}-db-backup
     restart: unless-stopped
     environment:
@@ -131,10 +150,10 @@ services:
       - internal
 
   nginx:
-    # stable, not a pinned minor: a pinned branch stops getting fixes once it
-    # closes (nginx:1.27-alpine was last rebuilt in April 2025). The nightly
-    # springboot update pulls whatever stable is now.
-    image: nginx:stable-alpine
+    # The newest nginx branch. Its tag is rebuilt with fixes, which the
+    # nightly springboot update pulls, until the next branch replaces it;
+    # the update says when that has happened.
+    image: {{.NginxImage}}
     container_name: {{.AppName}}-nginx
     restart: unless-stopped
     ports:
@@ -195,10 +214,16 @@ func renderCompose(p Params) (string, error) {
 	if p.DataVolume == "" {
 		p.DataVolume = DefaultDataVolume
 	}
-	return render("compose", composeTemplate, p)
+	if p.PostgresImage == "" {
+		p.PostgresImage = standard.PostgresImage
+	}
+	return render("compose", composeTemplate, struct {
+		Params
+		NginxImage string
+	}{p, standard.NginxImage})
 }
 
-func render(name, tmpl string, p Params) (string, error) {
+func render(name, tmpl string, p any) (string, error) {
 	t, err := template.New(name).Parse(tmpl)
 	if err != nil {
 		return "", err

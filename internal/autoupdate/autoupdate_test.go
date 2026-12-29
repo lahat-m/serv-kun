@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lahat-m/serv-kun/internal/standard"
 )
 
 // The Docker origin pattern has to match what Docker's repository actually
@@ -165,9 +167,9 @@ func TestStale(t *testing.T) {
 
 func TestReplacement(t *testing.T) {
 	cases := map[string]string{
-		"nginx:1.27-alpine":             "nginx:stable-alpine",
-		"nginx:1.27":                    "nginx:stable",
-		"docker.io/library/nginx:1.25":  "nginx:stable",
+		"nginx:1.27-alpine":             standard.NginxImage,
+		"nginx:1.27":                    "nginx:" + standard.NginxVersion,
+		"docker.io/library/nginx:1.25":  "nginx:" + standard.NginxVersion,
 		"certbot/certbot:v2.11.0":       "certbot/certbot:latest",
 		"postgres:15-alpine":            "", // a major bump is a migration, not a tag swap
 		"ghcr.io/lahat-m/kuniel:latest": "",

@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lahat-m/serv-kun/internal/standard"
 	"github.com/lahat-m/serv-kun/internal/system"
 )
 
@@ -46,10 +47,9 @@ const (
 	// container.
 	ProjectName = "serv-kun-edge"
 	Container   = "serv-kun-edge"
-	// Image is a tag that is rebuilt with nginx's and Alpine's fixes —
-	// unlike nginx:1.27-alpine, which older scaffolds pin — and the nightly
-	// update pulls it.
-	Image = "nginx:stable-alpine"
+	// Image is the standard nginx, the stacks' own: a branch whose tag is
+	// rebuilt with nginx's and Alpine's fixes, which the nightly update pulls.
+	Image = standard.NginxImage
 
 	// RealIPFile, in Dir, is mounted into the nginx of each stack behind
 	// Cloudflare, telling it to trust the edge.
